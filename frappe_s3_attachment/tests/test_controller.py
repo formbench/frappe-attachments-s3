@@ -16,30 +16,10 @@ class TestGenerateFile(FrappeTestCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        settings = frappe.get_single("S3 File Attachment Settings")
-        # dummy credentials: signing a URL needs no network call
-        settings.update(
-            {
-                # adds the s3_file_key column, which commits; keep it before the test data
-                "enable_s3_file_attachment": 1,
-                "bucket_name": "ci-bucket",
-                "aws_key": "ci",
-                "aws_secret": "ci",
-                "region_name": "eu-central-1",
-            }
-        )
-        settings.save()
-
+        # adds the S3 columns, which commits; keep it before the test data
+        enable_s3()
         for user in (USER_WITHOUT_ACCESS, USER_WITH_COPY):
-            if not frappe.db.exists("User", user):
-                frappe.get_doc(
-                    {
-                        "doctype": "User",
-                        "email": user,
-                        "first_name": "S3",
-                        "send_welcome_email": 0,
-                    }
-                ).insert()
+            insert_user(user)
 
         # the user's copy is the older row, so the check must look past the first match
         insert_s3_file(KEY, "invoice.pdf").db_set("owner", USER_WITH_COPY)
@@ -224,6 +204,33 @@ class TestGenerateFile(FrappeTestCase):
         link_public_copies()
         self.assertEqual(frappe.db.get_value("File", file.name, "s3_file_key"), key)
         self.assertFalse(frappe.db.get_value("File", stale.name, "s3_file_key"))
+
+
+def enable_s3():
+    settings = frappe.get_single("S3 File Attachment Settings")
+    # dummy credentials: signing a URL needs no network call
+    settings.update(
+        {
+            "enable_s3_file_attachment": 1,
+            "bucket_name": "ci-bucket",
+            "aws_key": "ci",
+            "aws_secret": "ci",
+            "region_name": "eu-central-1",
+        }
+    )
+    settings.save()
+
+
+def insert_user(email):
+    if not frappe.db.exists("User", email):
+        frappe.get_doc(
+            {
+                "doctype": "User",
+                "email": email,
+                "first_name": "S3",
+                "send_welcome_email": 0,
+            }
+        ).insert()
 
 
 def insert_s3_file(key, file_name):

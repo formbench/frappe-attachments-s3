@@ -26,10 +26,15 @@ class S3File(File):
 
             check_key_access(self.s3_file_key, self)
 
+        # the date only applies while the File is public; a form sends "" for none
+        if cint(self.is_private) or not self.get("public_until"):
+            self.public_until = None
+
         if not self.uploaded_to_s3:
             return super().validate()
 
         self.handle_is_private_changed()
+        self.handle_public_until_changed()
 
     def generate_content_hash(self):
         if not self.uploaded_to_s3:
@@ -67,13 +72,7 @@ class S3File(File):
         if not self.get_doc_before_save() or not self.has_value_changed("is_private"):
             return
 
-        # copies share the object, so its ACL and their URLs change with this File
-        copies = [
-            name for name in get_files_with_key(self.s3_file_key) if name != self.name
-        ]
-        if not all(frappe.has_permission("File", "write", doc=name) for name in copies):
-            frappe.throw(frappe._("Not permitted"), frappe.PermissionError)
-
+        copies = self.get_copies_to_update()
         s3 = S3Operations()
         s3.set_file_permission(self.s3_file_key, self.is_private)
         old_file_url = self.file_url
@@ -97,6 +96,36 @@ class S3File(File):
             self.file_url,
         )
 
+    def handle_public_until_changed(self):
+        # a flip has updated the copies already
+        if (
+            not self.get_doc_before_save()
+            or self.has_value_changed("is_private")
+            or not self.has_value_changed("public_until")
+        ):
+            return
+
+        copies = self.get_copies_to_update()
+        if copies:
+            frappe.db.set_value(
+                "File",
+                {"name": ("in", copies)},
+                "public_until",
+                self.public_until,
+                update_modified=False,
+            )
+
+    def get_copies_to_update(self):
+        # copies share the object, so its ACL, their URLs and public_until change with
+        # this File
+        copies = [
+            name for name in get_files_with_key(self.s3_file_key) if name != self.name
+        ]
+        if not all(frappe.has_permission("File", "write", doc=name) for name in copies):
+            frappe.throw(frappe._("Not permitted"), frappe.PermissionError)
+
+        return copies
+
 
 def update_existing_file_docs(doc, copies):
     if not copies:
@@ -108,13 +137,15 @@ def update_existing_file_docs(doc, copies):
         UPDATE `tabFile`
         SET
             file_url = %(file_url)s,
-            is_private = %(is_private)s
+            is_private = %(is_private)s,
+            public_until = %(public_until)s
         WHERE
             name in %(copies)s
     """,
         dict(
             file_url=doc.file_url,
             is_private=doc.is_private,
+            public_until=doc.public_until,
             copies=copies,
         ),
     )

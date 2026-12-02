@@ -38,7 +38,20 @@ def setup_custom_fields():
                 read_only=1,
                 print_hide=1,
                 translatable=0,
-            )
+            ),
+            dict(
+                fieldname="public_until",
+                label="Public until",
+                fieldtype="Datetime",
+                description="The file becomes private at this time. "
+                "Empty: public with no end.",
+                # make_expired_files_private looks Files up by it
+                search_index=1,
+                insert_after="is_private",
+                # only S3 Files are made private when it passes
+                depends_on="eval:doc.s3_file_key && !doc.is_private",
+                print_hide=1,
+            ),
         ],
     }
 

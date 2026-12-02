@@ -139,7 +139,7 @@ class S3Operations(object):
             self.s3_client.meta.endpoint_url, self.settings.bucket_name, key
         )
 
-    def get_signed_file_url(self, key, file_name=None):
+    def get_signed_file_url(self, key, file_name=None, content_disposition=None):
         """
         Return url.
 
@@ -151,14 +151,20 @@ class S3Operations(object):
             "Key": key,
         }
 
-        if file_name:
+        if content_disposition:
+            params["ResponseContentDisposition"] = content_disposition
+        elif file_name:
             params["ResponseContentDisposition"] = f"filename={file_name}"
 
         return self.s3_client.generate_presigned_url(
             "get_object",
             Params=params,
-            ExpiresIn=self.settings.get("signed_url_expiry_time") or 120,
+            ExpiresIn=self.signed_url_expiry,
         )
+
+    @property
+    def signed_url_expiry(self):
+        return self.settings.get("signed_url_expiry_time") or 120
 
     def set_file_permission(self, key, private=True):
         """
@@ -397,3 +403,11 @@ def delete_file_from_s3(doc, method):
 
     s3 = S3Operations()
     s3.delete_file(key)
+
+
+# public_until imports from this module, so its re-export comes last
+from frappe_s3_attachment.public_until import (  # noqa: E402, F401
+    get_temporary_url,
+    make_expired_files_private,
+    make_public_until,
+)
