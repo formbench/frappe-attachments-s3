@@ -98,6 +98,20 @@ class TestGenerateFile(FrappeTestCase):
                 }
             ).insert()
 
+    def test_a_new_file_takes_only_the_key_of_an_existing_file(self):
+        unknown = "ci/2026/10/23/File/uvwx1234_secret.pdf"
+        other = "ci/2026/10/23/File/yzab5678_other.pdf"
+        for key, file_url in (
+            # no File has the key, so the new one would open the object to its owner
+            (unknown, URL.format(unknown, "secret.pdf")),
+            # the URL points at another object
+            (KEY, URL.format(other, "invoice.pdf")),
+        ):
+            with self.assertRaisesRegex(frappe.ValidationError, "of an existing File"):
+                frappe.get_doc(
+                    {"doctype": "File", "file_url": file_url, "s3_file_key": key}
+                ).insert()
+
     def test_a_key_with_markup_is_refused(self):
         # core would strip the tag after validate and store KEY
         frappe.set_user(USER_WITHOUT_ACCESS)

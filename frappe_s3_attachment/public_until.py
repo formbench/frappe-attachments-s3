@@ -160,10 +160,11 @@ def make_private(name, now, s3):
     except Exception:
         # a deadlock ends the whole transaction, savepoints included
         frappe.db.rollback()
-        frappe.log_error(
-            f"Could not make File {name} private",
-            reference_doctype="File",
-            reference_name=name,
-        )
-        # keeps the Error Log if a later File ends the run
-        frappe.db.commit()
+        message = f"Could not make File {name} private"
+        try:
+            frappe.log_error(message, reference_doctype="File", reference_name=name)
+            # keeps the Error Log if a later File ends the run
+            frappe.db.commit()
+        except Exception:
+            # the database may be what failed; the run goes on with the next File
+            frappe.logger("frappe_s3_attachment").exception(message)

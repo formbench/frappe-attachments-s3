@@ -136,6 +136,17 @@ class TestPublicUntil(FrappeTestCase):
             set_file_permission.call_args_list, [call(key, 0), call(key, True)]
         )
 
+    def test_a_failed_undo_is_logged(self):
+        file = insert_s3_file(f"{FOLDER}/a15_label.pdf", "label.pdf")
+        with patch.object(
+            S3Operations,
+            "set_file_permission",
+            side_effect=[TimeoutError, frappe.ValidationError],
+        ), patch("frappe.logger") as logger:
+            with self.assertRaises(TimeoutError):
+                make_public_until(file.name, str(self.now + timedelta(days=14)))
+        self.assertIn(file.name, logger.return_value.exception.call_args.args[0])
+
     def test_making_a_file_public_follows_cores_restriction(self):
         file = insert_s3_file(f"{FOLDER}/a11_label.pdf", "label.pdf")
         get_system_settings = frappe.get_system_settings
@@ -324,12 +335,19 @@ class TestPublicUntil(FrappeTestCase):
         make_public(first, self.now - timedelta(days=2))
         second = insert_s3_file(f"{FOLDER}/b5_second.pdf", "second.pdf")
         make_public(second, self.now - timedelta(days=1))
+        # the File's commit fails, then the Error Log's
+        commit = chain([frappe.ValidationError] * 2, repeat(None))
         with patch.object(
             S3Operations, "set_file_permission"
-        ) as set_file_permission, patch("frappe.log_error") as log_error:
-            rollback = run_job(commit=chain([frappe.ValidationError], repeat(None)))
+        ) as set_file_permission, patch("frappe.log_error") as log_error, patch(
+            "frappe.logger"
+        ) as logger:
+            rollback = run_job(commit=commit)
         rollback.assert_called_once_with()
         self.assertEqual(log_error.call_args.kwargs["reference_name"], first.name)
+        logger.return_value.exception.assert_called_once_with(
+            f"Could not make File {first.name} private"
+        )
         set_file_permission.assert_called_with(second.s3_file_key, 1)
 
     def test_a_file_whose_document_is_gone_is_made_private(self):

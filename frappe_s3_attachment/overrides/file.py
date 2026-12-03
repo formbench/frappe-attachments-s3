@@ -1,4 +1,3 @@
-from contextlib import suppress
 from functools import partial
 
 import frappe
@@ -9,6 +8,7 @@ from frappe_s3_attachment.controller import (
     S3Operations,
     check_key_access,
     get_files_with_key,
+    get_key_from_url,
     is_s3_file_url,
 )
 from frappe_s3_attachment.public_until import get_public_until
@@ -33,6 +33,16 @@ class S3File(File):
                 frappe.throw(frappe._("Invalid S3 key"))
 
             check_key_access(self.s3_file_key, self)
+
+            # upload_file_to_s3 takes a new File with a key as a copy of an existing
+            # object; one with a key no File has would open that object to its owner
+            if self.is_new() and (
+                not get_files_with_key(self.s3_file_key)
+                or get_key_from_url(self.file_url or "") != self.s3_file_key
+            ):
+                frappe.throw(
+                    frappe._("A new File can only take the S3 key of an existing File")
+                )
 
         # a File joining an S3 object takes the date of its copies
         if self.is_new() and self.get("s3_file_key"):
@@ -107,8 +117,13 @@ class S3File(File):
         except Exception:
             # a timeout can come after S3 applied public-read
             if not self.is_private:
-                with suppress(Exception):
+                try:
                     s3.set_file_permission(self.s3_file_key, True)
+                except Exception:
+                    # an Error Log would go with the rollback
+                    frappe.logger("frappe_s3_attachment").exception(
+                        f"File {self.name}: S3 object {self.s3_file_key} may be public"
+                    )
             raise
 
         if not self.is_private:
