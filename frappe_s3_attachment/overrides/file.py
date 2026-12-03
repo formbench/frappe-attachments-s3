@@ -1,7 +1,7 @@
 from functools import partial
 
 import frappe
-from frappe.utils import cint
+from frappe.utils import cint, cstr
 from frappe.core.doctype.file.file import File
 
 from frappe_s3_attachment.controller import (
@@ -24,6 +24,16 @@ class S3File(File):
         # detection compare numbers
         self.is_private = cint(self.is_private)
 
+        # the key names the object a File serves, so only this app's upload changes it
+        # once the File exists. A REST client cannot set flags.
+        before = self.get_doc_before_save()
+        if (
+            before
+            and not self.flags.s3_upload
+            and cstr(self.get("s3_file_key")) != cstr(before.get("s3_file_key"))
+        ):
+            frappe.throw(frappe._("The S3 key of a File cannot be changed"))
+
         # s3_file_key and file_url are read-only in the UI only; REST clients can set them
         if self.get("s3_file_key") and (
             self.has_value_changed("s3_file_key") or self.has_value_changed("file_url")
@@ -34,18 +44,13 @@ class S3File(File):
 
             check_key_access(self.s3_file_key, self)
 
-            # a key no File has would open its object to this File's owner; only this
-            # app's upload sets one (a REST client cannot set flags)
-            if (
-                (self.is_new() or self.has_value_changed("s3_file_key"))
-                and not self.flags.s3_upload
-                and not get_files_with_key(self.s3_file_key)
-            ):
+            # upload_file_to_s3 takes a new File with a key as a copy of that object; a
+            # key no File has would open its object to the new File's owner
+            if self.is_new() and not get_files_with_key(self.s3_file_key):
                 frappe.throw(
                     frappe._("A File can only take the S3 key of an existing File")
                 )
 
-            # upload_file_to_s3 takes a new File with a key as a copy of that object
             if (
                 self.is_new()
                 and get_key_from_url(self.file_url or "") != self.s3_file_key

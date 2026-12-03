@@ -214,29 +214,29 @@ def _link_file_to_s3(file):
     """
     update `file_name` and `s3_file_key` by parsing `file_url`.
     """
-    file_url = urlparse(file.file_url)
-    query = parse_qs(file_url.query)
-
-    if "file_name" in query and "key" in query:
-        check_key_access(query["key"][0], file)
-        file.db_set(
-            {
-                "file_name": query["file_name"][0],
-                "s3_file_key": query["key"][0],
-            }
-        )
+    key = get_key_from_url(file.file_url)
+    if not key:
         return
 
-    key = get_key_from_public_url(file.file_url)
-    if key:
-        check_key_access(key, file)
-        file.db_set({"s3_file_key": key, "public_until": get_public_until(key)})
+    # a key no File has would open its object to this File's owner
+    if not get_files_with_key(key):
+        frappe.throw(_("A File can only take the S3 key of an existing File"))
+
+    check_key_access(key, file)
+    values = {"s3_file_key": key, "public_until": get_public_until(key)}
+    # only the private URL has a query
+    query = parse_qs(urlparse(file.file_url).query)
+    if "file_name" in query:
+        values["file_name"] = query["file_name"][0]
+
+    file.db_set(values)
 
 
 def get_key_from_url(file_url):
     # the private URL names the key; the public one is the object's own
-    if file_url.startswith("/api/method/frappe_s3_attachment.controller.generate_file"):
-        return parse_qs(urlparse(file_url).query).get("key", [None])[0]
+    route, _sep, query = file_url.partition("?")
+    if route == "/api/method/frappe_s3_attachment.controller.generate_file":
+        return parse_qs(query).get("key", [None])[0]
 
     return get_key_from_public_url(file_url)
 
@@ -291,9 +291,10 @@ def _upload_file_to_s3(file, s3=None):
         }
     )
 
-    # validate lets only this upload set a key no File has
+    # validate lets only this upload change a File's key
     file.flags.s3_upload = True
     file.save()
+    file.flags.s3_upload = False
     os.remove(file_path)
 
     if not file.attached_to_doctype:
@@ -333,8 +334,7 @@ def check_key_access(key, file=None):
     # generate_file serves an object to anyone who can read a File with its key, so a
     # File may only take a key whose existing Files the user can read. Copies share the
     # object, so reading any one is enough, as core's find_file_by_url decides for local
-    # files. A key no File has yet passes here; S3File.validate lets only the upload set
-    # one.
+    # files. A key no File has yet passes here; only the upload may give a File one.
     files = get_files_with_key(key)
     if files and not any(
         frappe.has_permission("File", "read", doc=name) for name in files

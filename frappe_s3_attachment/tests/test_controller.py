@@ -3,7 +3,11 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from frappe_s3_attachment.controller import S3Operations, generate_file
+from frappe_s3_attachment.controller import (
+    S3Operations,
+    generate_file,
+    get_files_with_key,
+)
 from frappe_s3_attachment.patches.link_public_copies import execute as link_public_copies
 
 KEY = "ci/2026/10/23/File/abcd1234_invoice.pdf"
@@ -78,14 +82,17 @@ class TestGenerateFile(FrappeTestCase):
         ).insert()
         self.assertEqual(file.s3_file_key, KEY)
 
-    def test_setting_a_key_on_save_needs_read_access(self):
-        frappe.set_user(USER_WITHOUT_ACCESS)
-        file = frappe.get_doc(
+    def test_the_key_of_a_file_cannot_change(self):
+        frappe.set_user(USER_WITH_COPY)
+        own = frappe.get_doc(
             {"doctype": "File", "file_url": "https://example.com/own.pdf"}
         ).insert()
-        file.s3_file_key = KEY
-        with self.assertRaisesRegex(frappe.PermissionError, "Not permitted"):
-            file.save()
+        copy = insert_s3_file(KEY, "kept.pdf")
+        # taking an object, or dropping one so the expiry job no longer sees it
+        for file, key in ((own, KEY), (copy, None)):
+            file.s3_file_key = key
+            with self.assertRaisesRegex(frappe.ValidationError, "cannot be changed"):
+                file.save()
 
     def test_setting_a_key_needs_read_access(self):
         frappe.set_user(USER_WITHOUT_ACCESS)
@@ -100,21 +107,17 @@ class TestGenerateFile(FrappeTestCase):
 
     def test_only_the_upload_sets_a_key_no_file_has(self):
         unknown = "ci/2026/10/23/File/uvwx1234_secret.pdf"
+        private_url = URL.format(unknown, "secret.pdf")
+        public_url = S3Operations().get_file_url(unknown, is_private=False)
         frappe.set_user(USER_WITH_COPY)
-        with self.assertRaisesRegex(frappe.ValidationError, "of an existing File"):
-            frappe.get_doc(
-                {
-                    "doctype": "File",
-                    "file_url": URL.format(unknown, "secret.pdf"),
-                    "s3_file_key": unknown,
-                }
-            ).insert()
-        file = frappe.get_doc(
-            {"doctype": "File", "file_url": "https://example.com/own.pdf"}
-        ).insert()
-        file.s3_file_key = unknown
-        with self.assertRaisesRegex(frappe.ValidationError, "of an existing File"):
-            file.save()
+        # with the key, or by either URL alone
+        for doc in (
+            {"file_url": private_url, "s3_file_key": unknown},
+            {"file_url": private_url},
+            {"file_url": public_url},
+        ):
+            with self.assertRaisesRegex(frappe.ValidationError, "of an existing File"):
+                frappe.get_doc({"doctype": "File", **doc}).insert()
 
         frappe.set_user("Administrator")
         with patch.object(S3Operations, "upload_file", return_value=unknown):
@@ -201,9 +204,16 @@ class TestGenerateFile(FrappeTestCase):
 
     def test_a_public_s3_url_is_linked_to_its_key(self):
         key = "ci/2026/10/23/File/mnop3456_logo.png"
-        file_url = S3Operations().get_file_url(key, is_private=False)
-        file = frappe.get_doc({"doctype": "File", "file_url": file_url}).insert()
+        original = insert_s3_file(key, "logo.png")
+        original.is_private = 0
+        with patch.object(S3Operations, "set_file_permission"):
+            original.save()
+        file = frappe.get_doc({"doctype": "File", "file_url": original.file_url}).insert()
         self.assertEqual(file.s3_file_key, key)
+        # only the exact download route carries a key
+        lookalike = URL.format(key, "logo.png").replace("generate_file", "generate_file2")
+        file = frappe.get_doc({"doctype": "File", "file_url": lookalike}).insert()
+        self.assertFalse(file.s3_file_key)
 
     def test_a_public_url_to_a_private_object_needs_read_access(self):
         frappe.set_user(USER_WITHOUT_ACCESS)
@@ -229,9 +239,11 @@ class TestGenerateFile(FrappeTestCase):
 
     def test_the_patch_links_existing_public_copies(self):
         key = "ci/2026/10/23/File/qrst7890_banner.png"
-        file_url = S3Operations().get_file_url(key, is_private=False)
-        file = frappe.get_doc({"doctype": "File", "file_url": file_url}).insert()
-        file.db_set("s3_file_key", None)
+        # a public copy from before copies got a key
+        file = frappe.get_doc(
+            {"doctype": "File", "file_url": "https://example.com/banner.png"}
+        ).insert()
+        file.db_set("file_url", S3Operations().get_file_url(key, is_private=False))
         # a copy from before KEY's object was made private
         stale = frappe.get_doc(
             {"doctype": "File", "file_url": "https://example.com/stale.pdf"}
@@ -270,6 +282,21 @@ def insert_user(email):
 
 
 def insert_s3_file(key, file_name):
+    # an upload brings the first File of an object, copies link to it by URL
+    if not get_files_with_key(key):
+        with patch.object(S3Operations, "upload_file", return_value=key):
+            file = frappe.get_doc(
+                {
+                    "doctype": "File",
+                    "file_name": "upload.txt",
+                    "content": frappe.generate_hash(),
+                    "is_private": 1,
+                }
+            ).insert()
+        # the name and URL a copy would have
+        file.db_set({"file_name": file_name, "file_url": URL.format(key, file_name)})
+        return file
+
     return frappe.get_doc(
         {
             "doctype": "File",
