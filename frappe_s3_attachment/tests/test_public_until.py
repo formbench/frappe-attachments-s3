@@ -153,6 +153,8 @@ class TestPublicUntil(FrappeTestCase):
         ) as set_file_permission:
             # a REST client may send the checkbox as a string
             for is_private in (0, "0"):
+                # a failed save leaves a newer `modified` on the doc
+                file = frappe.get_doc("File", file.name)
                 file.is_private = is_private
                 with self.assertRaises((frappe.PermissionError, frappe.ValidationError)):
                     file.save()
