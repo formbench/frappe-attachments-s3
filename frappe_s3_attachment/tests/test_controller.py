@@ -98,19 +98,41 @@ class TestGenerateFile(FrappeTestCase):
                 }
             ).insert()
 
-    def test_a_new_file_takes_only_the_key_of_an_existing_file(self):
+    def test_only_the_upload_sets_a_key_no_file_has(self):
         unknown = "ci/2026/10/23/File/uvwx1234_secret.pdf"
+        frappe.set_user(USER_WITH_COPY)
+        with self.assertRaisesRegex(frappe.ValidationError, "of an existing File"):
+            frappe.get_doc(
+                {
+                    "doctype": "File",
+                    "file_url": URL.format(unknown, "secret.pdf"),
+                    "s3_file_key": unknown,
+                }
+            ).insert()
+        file = frappe.get_doc(
+            {"doctype": "File", "file_url": "https://example.com/own.pdf"}
+        ).insert()
+        file.s3_file_key = unknown
+        with self.assertRaisesRegex(frappe.ValidationError, "of an existing File"):
+            file.save()
+
+        frappe.set_user("Administrator")
+        with patch.object(S3Operations, "upload_file", return_value=unknown):
+            uploaded = frappe.get_doc(
+                {"doctype": "File", "file_name": "upload.txt", "content": "S3 upload"}
+            ).insert()
+        self.assertEqual(uploaded.s3_file_key, unknown)
+
+    def test_a_new_copy_must_point_to_its_key(self):
         other = "ci/2026/10/23/File/yzab5678_other.pdf"
-        for key, file_url in (
-            # no File has the key, so the new one would open the object to its owner
-            (unknown, URL.format(unknown, "secret.pdf")),
-            # the URL points at another object
-            (KEY, URL.format(other, "invoice.pdf")),
-        ):
-            with self.assertRaisesRegex(frappe.ValidationError, "of an existing File"):
-                frappe.get_doc(
-                    {"doctype": "File", "file_url": file_url, "s3_file_key": key}
-                ).insert()
+        with self.assertRaisesRegex(frappe.ValidationError, "point to its S3 key"):
+            frappe.get_doc(
+                {
+                    "doctype": "File",
+                    "file_url": URL.format(other, "invoice.pdf"),
+                    "s3_file_key": KEY,
+                }
+            ).insert()
 
     def test_a_key_with_markup_is_refused(self):
         # core would strip the tag after validate and store KEY

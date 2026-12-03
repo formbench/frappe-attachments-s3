@@ -34,15 +34,23 @@ class S3File(File):
 
             check_key_access(self.s3_file_key, self)
 
-            # upload_file_to_s3 takes a new File with a key as a copy of an existing
-            # object; one with a key no File has would open that object to its owner
-            if self.is_new() and (
-                not get_files_with_key(self.s3_file_key)
-                or get_key_from_url(self.file_url or "") != self.s3_file_key
+            # a key no File has would open its object to this File's owner; only this
+            # app's upload sets one (a REST client cannot set flags)
+            if (
+                (self.is_new() or self.has_value_changed("s3_file_key"))
+                and not self.flags.s3_upload
+                and not get_files_with_key(self.s3_file_key)
             ):
                 frappe.throw(
-                    frappe._("A new File can only take the S3 key of an existing File")
+                    frappe._("A File can only take the S3 key of an existing File")
                 )
+
+            # upload_file_to_s3 takes a new File with a key as a copy of that object
+            if (
+                self.is_new()
+                and get_key_from_url(self.file_url or "") != self.s3_file_key
+            ):
+                frappe.throw(frappe._("The File URL must point to its S3 key"))
 
         # a File joining an S3 object takes the date of its copies
         if self.is_new() and self.get("s3_file_key"):

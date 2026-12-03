@@ -291,6 +291,8 @@ def _upload_file_to_s3(file, s3=None):
         }
     )
 
+    # validate lets only this upload set a key no File has
+    file.flags.s3_upload = True
     file.save()
     os.remove(file_path)
 
@@ -331,8 +333,8 @@ def check_key_access(key, file=None):
     # generate_file serves an object to anyone who can read a File with its key, so a
     # File may only take a key whose existing Files the user can read. Copies share the
     # object, so reading any one is enough, as core's find_file_by_url decides for local
-    # files. A key no File has yet passes, as core's validate_private_file_access does
-    # for file URLs.
+    # files. A key no File has yet passes here; S3File.validate lets only the upload set
+    # one.
     files = get_files_with_key(key)
     if files and not any(
         frappe.has_permission("File", "read", doc=name) for name in files
