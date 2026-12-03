@@ -42,13 +42,15 @@ link or make the file public until a date.
 - `POST /api/method/frappe_s3_attachment.controller.make_public_until` with `file` and
   `until` (`YYYY-MM-DD HH:MM:SS` in the system time zone, or ISO 8601 with an offset)
   makes a private file public until that time and returns
-  `{"file_url": …, "public_until": …}`. It needs write access to the File. On a
-  public file with a date it only extends the date; a public file without a date
-  stays public with no end.
+  `{"file_url": …, "public_until": …}`. It needs write access to the File, and the
+  System Manager role where System Settings allow only them to upload public files.
+  On a public file with a date it only extends the date; a public file without a
+  date stays public with no end.
 
 The File field "Public until" (S3 files only) holds the date. An hourly job makes
 public files private once their date has passed. Making a file private clears the
-date. Copies of a file share its S3 object, so they share the date too.
+date. Copies of a file share its S3 object, so they share the date too, and a new
+copy takes it.
 
 #### License
 

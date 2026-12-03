@@ -1,6 +1,7 @@
 """Temporary links to S3 Files, and public Files that turn private at `public_until`.
 
-Re-exported from `controller`, which is the path clients and hooks use.
+Re-exported from `controller`, which is the path clients and hooks use, so this module
+imports `controller` inside its functions.
 """
 
 import datetime
@@ -12,7 +13,6 @@ import frappe
 from frappe import _
 from frappe.utils import get_datetime, get_system_timezone, now_datetime
 
-from frappe_s3_attachment.controller import S3Operations, check_key_access
 from frappe_s3_attachment.utils import strip_non_ascii
 
 # stays under the long queue's 25-minute timeout, with room for the File in progress
@@ -22,6 +22,8 @@ BATCH_SIZE = 500
 
 @frappe.whitelist(methods=["GET", "POST"])
 def get_temporary_url(file):
+    from frappe_s3_attachment.controller import S3Operations, check_key_access
+
     file = get_s3_file(file)
     check_key_access(file.s3_file_key)
 
@@ -50,20 +52,38 @@ def make_public_until(file, until):
 
 
 def make_expired_files_private():
+    from frappe_s3_attachment.controller import S3Operations
+
     if not frappe.get_meta("File").has_field("public_until"):
         return
 
     now = now_datetime()
     deadline = time.monotonic() + TIME_BUDGET
-    # failed Files stay public and sort first, so the next batch starts past them
-    failed = 0
-    while names := get_expired_files(now, offset=failed):
-        for name in names:
+    s3 = S3Operations()
+    after = None
+    while rows := get_expired_files(now, after):
+        for _date, name in rows:
             if time.monotonic() >= deadline:
                 return
 
-            if not make_private(name, now):
-                failed += 1
+            make_private(name, now, s3)
+
+        # failed Files stay public; paging past them reads each File once a run
+        after = rows[-1]
+
+
+def get_public_until(key, default=None):
+    # copies share the object, so a File joining them takes their date, the latest if
+    # they differ; `default` when no File has the key yet
+    files = frappe.get_all(
+        "File", filters={"s3_file_key": key}, fields=["s3_file_key", "public_until"]
+    )
+    # the column's collation matches more keys than S3 does
+    files = [file for file in files if file.s3_file_key == key]
+    if not files:
+        return default
+
+    return max((file.public_until for file in files if file.public_until), default=None)
 
 
 def get_s3_file(name):
@@ -105,38 +125,40 @@ def parse_until(until):
     return until
 
 
-def get_expired_files(now, offset):
+def get_expired_files(now, after=None):
     # Files outside S3 have no ACL to flip. The index on public_until keeps this off
     # the millions of undated Files.
-    return frappe.db.sql_list(
-        """
-        SELECT name FROM `tabFile`
+    date, name = after or (None, None)
+    page = "AND public_until >= %(date)s AND (public_until > %(date)s OR name > %(name)s)"
+    return frappe.db.sql(
+        f"""
+        SELECT public_until, name FROM `tabFile`
         WHERE public_until <= %(now)s AND is_private = 0 AND s3_file_key != ''
+            {page if after else ""}
         ORDER BY public_until, name
-        LIMIT %(limit)s OFFSET %(offset)s
+        LIMIT %(limit)s
         """,
-        {"now": now, "limit": BATCH_SIZE, "offset": offset},
+        {"now": now, "date": date, "name": name, "limit": BATCH_SIZE},
     )
 
 
-def make_private(name, now):
-    frappe.db.savepoint("make_file_private")
+def make_private(name, now, s3):
     try:
         file = frappe.get_doc("File", name)
         # skip a copy an earlier File took along, or a date extended since the query
         if not file.is_private and file.public_until and file.public_until <= now:
             file.is_private = 1
+            file.flags.s3 = s3
             # a backlog of millions of Files would fill tabVersion with flips
             file.save(ignore_version=True)
     except Exception:
-        frappe.db.rollback(save_point="make_file_private")
+        # a deadlock ends the whole transaction, savepoints included
+        frappe.db.rollback()
         frappe.log_error(
             f"Could not make File {name} private",
             reference_doctype="File",
             reference_name=name,
         )
-        return False
 
     # the object is private on S3 already; a later timeout must not roll the row back
     frappe.db.commit()
-    return True

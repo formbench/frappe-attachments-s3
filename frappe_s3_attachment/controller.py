@@ -13,6 +13,13 @@ import frappe
 from frappe import _, bold
 from frappe.utils import get_site_path, now_datetime
 
+# clients and hooks reach the endpoints and the job by this module's path
+from frappe_s3_attachment.public_until import (  # noqa: F401
+    get_public_until,
+    get_temporary_url,
+    make_expired_files_private,
+    make_public_until,
+)
 from frappe_s3_attachment.utils import strip_special_chars, strip_non_ascii
 
 
@@ -217,7 +224,7 @@ def _link_file_to_s3(file):
     key = get_key_from_public_url(file.file_url)
     if key:
         check_key_access(key, file)
-        file.db_set("s3_file_key", key)
+        file.db_set({"s3_file_key": key, "public_until": get_public_until(key)})
 
 
 def get_key_from_public_url(file_url, s3=None):
@@ -403,11 +410,3 @@ def delete_file_from_s3(doc, method):
 
     s3 = S3Operations()
     s3.delete_file(key)
-
-
-# public_until imports from this module, so its re-export comes last
-from frappe_s3_attachment.public_until import (  # noqa: E402, F401
-    get_temporary_url,
-    make_expired_files_private,
-    make_public_until,
-)

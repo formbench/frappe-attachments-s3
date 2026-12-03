@@ -1,3 +1,5 @@
+from functools import partial
+
 import frappe
 from frappe.utils import cint
 from frappe.core.doctype.file.file import File
@@ -8,6 +10,7 @@ from frappe_s3_attachment.controller import (
     get_files_with_key,
     is_s3_file_url,
 )
+from frappe_s3_attachment.public_until import get_public_until
 
 
 class S3File(File):
@@ -25,6 +28,12 @@ class S3File(File):
                 frappe.throw(frappe._("Invalid S3 key"))
 
             check_key_access(self.s3_file_key, self)
+
+        # a File joining an S3 object takes the date of its copies
+        if self.is_new() and self.get("s3_file_key"):
+            self.public_until = get_public_until(
+                self.s3_file_key, self.get("public_until")
+            )
 
         # the date only applies while the File is public; a form sends "" for none
         if cint(self.is_private) or not self.get("public_until"):
@@ -72,21 +81,35 @@ class S3File(File):
         if not self.get_doc_before_save() or not self.has_value_changed("is_private"):
             return
 
+        is_private = cint(self.is_private)
+        # core runs it in the validate() this class skips; older v15 releases lack it
+        if not is_private and hasattr(self, "enforce_public_file_restrictions"):
+            self.enforce_public_file_restrictions()
+
+        # whatever can refuse the change runs before S3 changes the ACL
         copies = self.get_copies_to_update()
-        s3 = S3Operations()
-        s3.set_file_permission(self.s3_file_key, self.is_private)
-        old_file_url = self.file_url
-        self.file_url = s3.get_file_url(
-            self.s3_file_key, self.file_name, self.is_private
+        is_url_in_field = (
+            self.attached_to_doctype
+            and self.attached_to_name
+            # a File can outlive its document, which leaves no field to update
+            and frappe.db.exists(self.attached_to_doctype, self.attached_to_name)
+            and self.fetch_attached_to_field(self.file_url)
         )
 
+        # the expiry job brings one client for all its Files
+        s3 = self.flags.s3 or S3Operations()
+        s3.set_file_permission(self.s3_file_key, is_private)
+        if not is_private:
+            # a save failing from here on keeps the row private; its rollback must do
+            # the same for the object
+            frappe.db.after_rollback.add(
+                partial(s3.set_file_permission, self.s3_file_key, True)
+            )
+
+        self.file_url = s3.get_file_url(self.s3_file_key, self.file_name, is_private)
         update_existing_file_docs(self, copies)
 
-        if (
-            not self.attached_to_doctype
-            or not self.attached_to_name
-            or not self.fetch_attached_to_field(old_file_url)
-        ):
+        if not is_url_in_field:
             return
 
         frappe.db.set_value(
