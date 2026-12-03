@@ -75,18 +75,15 @@ def make_expired_files_private():
         after = rows[-1]
 
 
-def get_public_until(key, default=None):
+def get_public_until(key):
     # copies share the object, so a File joining them takes their date, the latest if
-    # they differ; `default` when no File has the key yet
+    # they differ
     files = frappe.get_all(
         "File", filters={"s3_file_key": key}, fields=["s3_file_key", "public_until"]
     )
     # the column's collation matches more keys than S3 does
-    files = [file for file in files if file.s3_file_key == key]
-    if not files:
-        return default
-
-    return max((file.public_until for file in files if file.public_until), default=None)
+    dates = [file.public_until for file in files if file.s3_file_key == key]
+    return max(filter(None, dates), default=None)
 
 
 def get_s3_file(name):
@@ -128,7 +125,7 @@ def parse_until(until):
     return until
 
 
-def get_expired_files(now, after=None):
+def get_expired_files(now, after):
     # Files outside S3 have no ACL to flip. The index on public_until keeps this off
     # the millions of undated Files.
     date, name = after or (None, None)

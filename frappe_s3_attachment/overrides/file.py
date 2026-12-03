@@ -46,22 +46,16 @@ class S3File(File):
 
             # upload_file_to_s3 takes a new File with a key as a copy of that object; a
             # key no File has would open its object to the new File's owner
-            if self.is_new() and not get_files_with_key(self.s3_file_key):
-                frappe.throw(
-                    frappe._("A File can only take the S3 key of an existing File")
-                )
+            if self.is_new():
+                if not get_files_with_key(self.s3_file_key):
+                    frappe.throw(
+                        frappe._("A File can only take the S3 key of an existing File")
+                    )
 
-            if (
-                self.is_new()
-                and get_key_from_url(self.file_url or "") != self.s3_file_key
-            ):
-                frappe.throw(frappe._("The File URL must point to its S3 key"))
+                if get_key_from_url(self.file_url or "") != self.s3_file_key:
+                    frappe.throw(frappe._("The File URL must point to its S3 key"))
 
-        # a File joining an S3 object takes the date of its copies
-        if self.is_new() and self.get("s3_file_key"):
-            self.public_until = get_public_until(
-                self.s3_file_key, self.get("public_until")
-            )
+                self.public_until = get_public_until(self.s3_file_key)
 
         # the date only applies while the File is public; a form sends "" for none
         if self.is_private or not self.get("public_until"):

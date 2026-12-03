@@ -192,8 +192,7 @@ def upload_file_to_s3(doc, method=None):
     """
     check and upload files to s3.
     """
-    # a copy of an existing object, such as core's create_attachment_copy makes; validate
-    # has checked that a File the user can read has the key
+    # a copy of an existing object; validate has checked its key
     if doc.get("s3_file_key"):
         return
 
@@ -234,9 +233,10 @@ def _link_file_to_s3(file):
 
 def get_key_from_url(file_url):
     # the private URL names the key; the public one is the object's own
-    route, _sep, query = file_url.partition("?")
-    if route == "/api/method/frappe_s3_attachment.controller.generate_file":
-        return parse_qs(query).get("key", [None])[0]
+    url = urlparse(file_url)
+    route = (url.scheme, url.netloc, url.path)
+    if route == ("", "", "/api/method/frappe_s3_attachment.controller.generate_file"):
+        return parse_qs(url.query).get("key", [None])[0]
 
     return get_key_from_public_url(file_url)
 

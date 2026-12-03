@@ -94,6 +94,11 @@ class TestGenerateFile(FrappeTestCase):
             with self.assertRaisesRegex(frappe.ValidationError, "cannot be changed"):
                 file.save()
 
+    def test_a_fragment_is_not_part_of_the_key(self):
+        file_url = URL.format(KEY, "page.pdf") + "#page=2"
+        file = frappe.get_doc({"doctype": "File", "file_url": file_url}).insert()
+        self.assertEqual(file.s3_file_key, KEY)
+
     def test_setting_a_key_needs_read_access(self):
         frappe.set_user(USER_WITHOUT_ACCESS)
         with self.assertRaisesRegex(frappe.PermissionError, "Not permitted"):
@@ -105,7 +110,8 @@ class TestGenerateFile(FrappeTestCase):
                 }
             ).insert()
 
-    def test_only_the_upload_sets_a_key_no_file_has(self):
+    # only the upload sets one, as insert_s3_file does for every test
+    def test_a_key_no_file_has_is_refused(self):
         unknown = "ci/2026/10/23/File/uvwx1234_secret.pdf"
         private_url = URL.format(unknown, "secret.pdf")
         public_url = S3Operations().get_file_url(unknown, is_private=False)
@@ -118,13 +124,6 @@ class TestGenerateFile(FrappeTestCase):
         ):
             with self.assertRaisesRegex(frappe.ValidationError, "of an existing File"):
                 frappe.get_doc({"doctype": "File", **doc}).insert()
-
-        frappe.set_user("Administrator")
-        with patch.object(S3Operations, "upload_file", return_value=unknown):
-            uploaded = frappe.get_doc(
-                {"doctype": "File", "file_name": "upload.txt", "content": "S3 upload"}
-            ).insert()
-        self.assertEqual(uploaded.s3_file_key, unknown)
 
     def test_a_new_copy_must_point_to_its_key(self):
         other = "ci/2026/10/23/File/yzab5678_other.pdf"
