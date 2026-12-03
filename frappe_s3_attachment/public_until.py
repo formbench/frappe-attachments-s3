@@ -59,7 +59,10 @@ def make_expired_files_private():
 
     now = now_datetime()
     deadline = time.monotonic() + TIME_BUDGET
-    s3 = S3Operations()
+    # a slow S3 costs the run seconds a File, not minutes
+    s3 = S3Operations(
+        connect_timeout=5, read_timeout=10, retries={"total_max_attempts": 2}
+    )
     after = None
     while rows := get_expired_files(now, after):
         for _date, name in rows:
@@ -151,6 +154,9 @@ def make_private(name, now, s3):
             file.flags.s3 = s3
             # a backlog of millions of Files would fill tabVersion with flips
             file.save(ignore_version=True)
+
+        # the object is private on S3 already; a later timeout must not roll the row back
+        frappe.db.commit()
     except Exception:
         # a deadlock ends the whole transaction, savepoints included
         frappe.db.rollback()
@@ -159,6 +165,5 @@ def make_private(name, now, s3):
             reference_doctype="File",
             reference_name=name,
         )
-
-    # the object is private on S3 already; a later timeout must not roll the row back
-    frappe.db.commit()
+        # keeps the Error Log if a later File ends the run
+        frappe.db.commit()

@@ -24,16 +24,17 @@ from frappe_s3_attachment.utils import strip_special_chars, strip_non_ascii
 
 
 class S3Operations(object):
-    def __init__(self):
+    def __init__(self, **client_config):
         self.settings = frappe.get_doc("S3 File Attachment Settings")
-        self.init_s3_client()
+        self.init_s3_client(**client_config)
 
-    def init_s3_client(self):
+    def init_s3_client(self, **client_config):
         """
         Initialise s3_client
         """
         params = frappe._dict(
-            service_name="s3", config=Config(signature_version="s3v4")
+            service_name="s3",
+            config=Config(signature_version="s3v4", **client_config),
         )
         if self.settings.endpoint_url:
             params.endpoint_url = self.settings.endpoint_url
@@ -191,8 +192,13 @@ def upload_file_to_s3(doc, method=None):
     """
     check and upload files to s3.
     """
+    # a copy of an existing object, such as core's create_attachment_copy makes; validate
+    # has checked its key
+    if doc.get("s3_file_key"):
+        return
+
     # copied already uploaded File
-    if is_s3_file_url(doc.file_url) and not doc.get("s3_file_key"):
+    if is_s3_file_url(doc.file_url):
         return _link_file_to_s3(doc)
 
     """

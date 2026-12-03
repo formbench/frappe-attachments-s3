@@ -1,3 +1,4 @@
+from contextlib import suppress
 from functools import partial
 
 import frappe
@@ -19,6 +20,10 @@ class S3File(File):
         return bool(self.get('s3_file_key') or is_s3_file_url(self.file_url or ""))
 
     def validate(self):
+        # a REST client may send the checkbox as a string; core's checks and change
+        # detection compare numbers
+        self.is_private = cint(self.is_private)
+
         # s3_file_key and file_url are read-only in the UI only; REST clients can set them
         if self.get("s3_file_key") and (
             self.has_value_changed("s3_file_key") or self.has_value_changed("file_url")
@@ -36,7 +41,7 @@ class S3File(File):
             )
 
         # the date only applies while the File is public; a form sends "" for none
-        if cint(self.is_private) or not self.get("public_until"):
+        if self.is_private or not self.get("public_until"):
             self.public_until = None
 
         if not self.uploaded_to_s3:
@@ -57,7 +62,7 @@ class S3File(File):
         if not self.uploaded_to_s3:
             return super().set_is_private()
 
-        if not self.is_private:
+        if not cint(self.is_private):
             self.is_private = cint(self.file_url.startswith("/api/method"))
 
     # v16 added `encodings`; v15 takes no arguments
@@ -81,9 +86,8 @@ class S3File(File):
         if not self.get_doc_before_save() or not self.has_value_changed("is_private"):
             return
 
-        is_private = cint(self.is_private)
         # core runs it in the validate() this class skips; older v15 releases lack it
-        if not is_private and hasattr(self, "enforce_public_file_restrictions"):
+        if not self.is_private and hasattr(self, "enforce_public_file_restrictions"):
             self.enforce_public_file_restrictions()
 
         # whatever can refuse the change runs before S3 changes the ACL
@@ -98,15 +102,25 @@ class S3File(File):
 
         # the expiry job brings one client for all its Files
         s3 = self.flags.s3 or S3Operations()
-        s3.set_file_permission(self.s3_file_key, is_private)
-        if not is_private:
+        try:
+            s3.set_file_permission(self.s3_file_key, self.is_private)
+        except Exception:
+            # a timeout can come after S3 applied public-read
+            if not self.is_private:
+                with suppress(Exception):
+                    s3.set_file_permission(self.s3_file_key, True)
+            raise
+
+        if not self.is_private:
             # a save failing from here on keeps the row private; its rollback must do
             # the same for the object
             frappe.db.after_rollback.add(
                 partial(s3.set_file_permission, self.s3_file_key, True)
             )
 
-        self.file_url = s3.get_file_url(self.s3_file_key, self.file_name, is_private)
+        self.file_url = s3.get_file_url(
+            self.s3_file_key, self.file_name, self.is_private
+        )
         update_existing_file_docs(self, copies)
 
         if not is_url_in_field:

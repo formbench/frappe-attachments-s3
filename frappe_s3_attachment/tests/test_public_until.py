@@ -1,4 +1,5 @@
 from datetime import timedelta, timezone
+from itertools import chain, repeat
 from unittest.mock import call, patch
 from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
@@ -123,13 +124,39 @@ class TestPublicUntil(FrappeTestCase):
             set_file_permission.call_args_list, [call(key, 0), call(key, True)]
         )
 
+    def test_a_failed_acl_call_is_undone(self):
+        key = f"{FOLDER}/a13_label.pdf"
+        file = insert_s3_file(key, "label.pdf")
+        with patch.object(
+            S3Operations, "set_file_permission", side_effect=[TimeoutError, None]
+        ) as set_file_permission:
+            with self.assertRaises(TimeoutError):
+                make_public_until(file.name, str(self.now + timedelta(days=14)))
+        self.assertEqual(
+            set_file_permission.call_args_list, [call(key, 0), call(key, True)]
+        )
+
     def test_making_a_file_public_follows_cores_restriction(self):
         file = insert_s3_file(f"{FOLDER}/a11_label.pdf", "label.pdf")
-        with patch.object(
-            S3File, "enforce_public_file_restrictions", side_effect=frappe.PermissionError
-        ), patch.object(S3Operations, "set_file_permission") as set_file_permission:
-            with self.assertRaises(frappe.PermissionError):
-                make_public_until(file.name, str(self.now + timedelta(days=14)))
+        get_system_settings = frappe.get_system_settings
+
+        def only_system_managers(key):
+            if key == "only_allow_system_managers_to_upload_public_files":
+                return 1
+            return get_system_settings(key)
+
+        # v15's only_for lets every user pass in tests
+        with patch("frappe.get_system_settings", side_effect=only_system_managers), patch(
+            "frappe.only_for", side_effect=frappe.PermissionError
+        ) as only_for, patch.object(
+            S3Operations, "set_file_permission"
+        ) as set_file_permission:
+            # a REST client may send the checkbox as a string
+            for is_private in (0, "0"):
+                file.is_private = is_private
+                with self.assertRaises((frappe.PermissionError, frappe.ValidationError)):
+                    file.save()
+        self.assertEqual(only_for.call_args_list, [call("System Manager")] * 2)
         set_file_permission.assert_not_called()
 
     def test_a_copy_takes_the_date_of_the_object(self):
@@ -139,17 +166,31 @@ class TestPublicUntil(FrappeTestCase):
         make_public(file, until)
         copy = frappe.get_doc({"doctype": "File", "file_url": file.file_url}).insert()
         self.assertEqual(copy.public_until, until)
-        # after_insert would upload a File with a key again
-        with patch("frappe_s3_attachment.controller._upload_file_to_s3"):
-            keyed = frappe.get_doc(
-                {
-                    "doctype": "File",
-                    "file_url": file.file_url,
-                    "s3_file_key": key,
-                    "public_until": self.now + timedelta(days=60),
-                }
-            ).insert()
+        keyed = frappe.get_doc(
+            {
+                "doctype": "File",
+                "file_url": file.file_url,
+                "s3_file_key": key,
+                "public_until": self.now + timedelta(days=60),
+            }
+        ).insert()
         self.assertEqual(keyed.public_until, until)
+
+    def test_cores_attachment_copy_shares_the_object(self):
+        key = f"{FOLDER}/a14_flyer.pdf"
+        file = insert_s3_file(key, "flyer.pdf")
+        until = self.now + timedelta(days=14)
+        make_public(file, until)
+        todo = frappe.get_doc({"doctype": "ToDo", "description": "S3 copy"}).insert()
+        with patch.object(S3Operations, "upload_file") as upload_file:
+            copy = file.create_attachment_copy("ToDo", todo.name)
+        upload_file.assert_not_called()
+        self.assertEqual(
+            frappe.db.get_value(
+                "File", copy.name, ["s3_file_key", "file_url", "public_until"]
+            ),
+            (key, file.file_url, until),
+        )
 
     def test_the_date_is_only_extended(self):
         key = f"{FOLDER}/a5_export.csv"
@@ -220,11 +261,19 @@ class TestPublicUntil(FrappeTestCase):
             S3Operations, "set_file_permission"
         ) as set_file_permission, patch(
             "frappe_s3_attachment.overrides.file.S3Operations"
-        ) as new_client:
+        ) as new_client, patch(
+            "frappe_s3_attachment.controller.S3Operations", wraps=S3Operations
+        ) as job_client:
             run_job()
         # the copy went along with the first, through the job's own client
         set_file_permission.assert_called_once_with(key, 1)
         new_client.assert_not_called()
+        config = S3Operations(**job_client.call_args.kwargs).s3_client.meta.config
+        self.assertEqual(
+            (config.connect_timeout, config.read_timeout),
+            (5, 10),
+        )
+        self.assertEqual(config.retries["total_max_attempts"], 2)
         for file, state in (
             (expired, (1, None)),
             (copy, (1, None)),
@@ -268,6 +317,19 @@ class TestPublicUntil(FrappeTestCase):
         for file in (failing, copy, later):
             self.assertEqual(frappe.db.get_value("File", file.name, "is_private"), 1)
 
+    def test_a_failed_commit_does_not_stop_the_job(self):
+        first = insert_s3_file(f"{FOLDER}/b5_first.pdf", "first.pdf")
+        make_public(first, self.now - timedelta(days=2))
+        second = insert_s3_file(f"{FOLDER}/b5_second.pdf", "second.pdf")
+        make_public(second, self.now - timedelta(days=1))
+        with patch.object(
+            S3Operations, "set_file_permission"
+        ) as set_file_permission, patch("frappe.log_error") as log_error:
+            rollback = run_job(commit=chain([frappe.ValidationError], repeat(None)))
+        rollback.assert_called_once_with()
+        self.assertEqual(log_error.call_args.kwargs["reference_name"], first.name)
+        set_file_permission.assert_called_with(second.s3_file_key, 1)
+
     def test_a_file_whose_document_is_gone_is_made_private(self):
         file = insert_s3_file(f"{FOLDER}/b4_label.pdf", "label.pdf")
         file.db_set({"attached_to_doctype": "ToDo", "attached_to_name": "deleted"})
@@ -292,10 +354,10 @@ def make_public(file, public_until=None):
         file.save()
 
 
-def run_job():
+def run_job(commit=None):
     # the job commits each File and rolls a failed one back, which would end the
     # test's transaction
-    with patch.object(frappe.db, "commit"), patch.object(
+    with patch.object(frappe.db, "commit", side_effect=commit), patch.object(
         frappe.db, "rollback"
     ) as rollback:
         make_expired_files_private()
