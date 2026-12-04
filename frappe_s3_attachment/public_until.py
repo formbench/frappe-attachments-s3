@@ -1,4 +1,5 @@
-"""Temporary links to S3 Files, and public Files that turn private at `public_until`.
+"""A document's S3 Files, temporary links to them, and public Files that turn private at
+`public_until`.
 
 Re-exported from `controller`, which is the path clients and hooks use, so this module
 imports `controller` inside its functions.
@@ -33,6 +34,48 @@ def get_temporary_url(file):
         file.s3_file_key, content_disposition=inline_disposition(file.file_name)
     )
     return {"url": url, "expires_in": s3.signed_url_expiry}
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def get_attachments(doctype, name):
+    # a whitelisted caller can send a dict, which exists would read as filters; checking
+    # the DocType first keeps the name out of a table name
+    if not (
+        isinstance(doctype, str)
+        and isinstance(name, str)
+        and frappe.db.exists("DocType", doctype)
+        and frappe.db.exists(doctype, name)
+    ):
+        frappe.throw(_("Document not found"), frappe.DoesNotExistError)
+
+    if not frappe.has_permission(doctype, "read", doc=name):
+        frappe.throw(_("Not permitted"), frappe.PermissionError)
+
+    # a reader of the document may see its Files, whatever the File permissions say
+    files = frappe.get_all(
+        "File",
+        filters={
+            "attached_to_doctype": doctype,
+            "attached_to_name": name,
+            "s3_file_key": ("is", "set"),
+        },
+        fields=[
+            "name",
+            "file_name",
+            "file_type",
+            "is_private",
+            "file_url",
+            "public_until",
+            "s3_file_key",
+        ],
+        order_by="creation, name",
+    )
+    for file in files:
+        # consumers open a private File through get_temporary_url
+        if file.is_private:
+            file.file_url = None
+
+    return files
 
 
 @frappe.whitelist(methods=["POST"])

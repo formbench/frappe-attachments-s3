@@ -10,6 +10,7 @@ from frappe.utils import CallbackManager, get_system_timezone, now_datetime
 
 from frappe_s3_attachment.controller import (
     S3Operations,
+    get_attachments,
     get_temporary_url,
     make_expired_files_private,
     make_public_until,
@@ -85,6 +86,57 @@ class TestPublicUntil(FrappeTestCase):
         frappe.set_user(USER_WITHOUT_ACCESS)
         with self.assertRaises(frappe.PermissionError):
             get_temporary_url(file.name)
+
+    def test_a_reader_of_a_document_gets_its_s3_files(self):
+        todo = frappe.get_doc(
+            {"doctype": "ToDo", "description": "S3 files", "allocated_to": USER_WITH_READ}
+        ).insert()
+        private, public = (
+            insert_s3_file(f"{FOLDER}/a17_{name}", name)
+            for name in ("label.pdf", "photo.jpg")
+        )
+        until = self.now + timedelta(days=14)
+        make_public(public, until)
+        outside = frappe.get_doc(
+            {"doctype": "File", "file_url": "https://example.com/manual.pdf"}
+        ).insert()
+        for file in (private, public, outside):
+            file.db_set({"attached_to_doctype": "ToDo", "attached_to_name": todo.name})
+
+        frappe.set_user(USER_WITH_READ)
+        files = get_attachments("ToDo", todo.name)
+        self.assertEqual(
+            [
+                (file.name, file.is_private, file.file_url, file.public_until)
+                for file in files
+            ],
+            [(private.name, 1, None, None), (public.name, 0, public.file_url, until)],
+        )
+        self.assertEqual(
+            set(files[0]),
+            {
+                "name",
+                "file_name",
+                "file_type",
+                "is_private",
+                "file_url",
+                "public_until",
+                "s3_file_key",
+            },
+        )
+
+        frappe.set_user(USER_WITHOUT_ACCESS)
+        with self.assertRaises(frappe.PermissionError):
+            get_attachments("ToDo", todo.name)
+
+    def test_the_files_of_a_missing_document_are_not_found(self):
+        for doctype, name in (
+            ("ToDo", "no-such-todo"),
+            ("No Such DocType", "x"),
+            ("ToDo", {"description": "S3 files"}),
+        ):
+            with self.assertRaises(frappe.DoesNotExistError):
+                get_attachments(doctype, name)
 
     def test_a_user_without_read_access_gets_no_temporary_url(self):
         file = insert_s3_file(f"{FOLDER}/a3_label.pdf", "label.pdf")
