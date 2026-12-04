@@ -119,6 +119,12 @@ override_doctype_class = {
 # 	]
 # }
 
+scheduler_events = {
+    "hourly_long": [
+        "frappe_s3_attachment.controller.make_expired_files_private",
+    ],
+}
+
 # Testing
 # -------
 

@@ -13,20 +13,29 @@ import frappe
 from frappe import _, bold
 from frappe.utils import get_site_path, now_datetime
 
+# clients and hooks reach the endpoints and the job by this module's path
+from frappe_s3_attachment.public_until import (  # noqa: F401
+    get_attachments,
+    get_public_until,
+    get_temporary_url,
+    make_expired_files_private,
+    make_public_until,
+)
 from frappe_s3_attachment.utils import strip_special_chars, strip_non_ascii
 
 
 class S3Operations(object):
-    def __init__(self):
+    def __init__(self, **client_config):
         self.settings = frappe.get_doc("S3 File Attachment Settings")
-        self.init_s3_client()
+        self.init_s3_client(**client_config)
 
-    def init_s3_client(self):
+    def init_s3_client(self, **client_config):
         """
         Initialise s3_client
         """
         params = frappe._dict(
-            service_name="s3", config=Config(signature_version="s3v4")
+            service_name="s3",
+            config=Config(signature_version="s3v4", **client_config),
         )
         if self.settings.endpoint_url:
             params.endpoint_url = self.settings.endpoint_url
@@ -139,7 +148,7 @@ class S3Operations(object):
             self.s3_client.meta.endpoint_url, self.settings.bucket_name, key
         )
 
-    def get_signed_file_url(self, key, file_name=None):
+    def get_signed_file_url(self, key, file_name=None, content_disposition=None):
         """
         Return url.
 
@@ -151,14 +160,20 @@ class S3Operations(object):
             "Key": key,
         }
 
-        if file_name:
+        if content_disposition:
+            params["ResponseContentDisposition"] = content_disposition
+        elif file_name:
             params["ResponseContentDisposition"] = f"filename={file_name}"
 
         return self.s3_client.generate_presigned_url(
             "get_object",
             Params=params,
-            ExpiresIn=self.settings.get("signed_url_expiry_time") or 120,
+            ExpiresIn=self.signed_url_expiry,
         )
+
+    @property
+    def signed_url_expiry(self):
+        return self.settings.get("signed_url_expiry_time") or 120
 
     def set_file_permission(self, key, private=True):
         """
@@ -178,8 +193,12 @@ def upload_file_to_s3(doc, method=None):
     """
     check and upload files to s3.
     """
+    # a copy of an existing object; validate has checked its key
+    if doc.get("s3_file_key"):
+        return
+
     # copied already uploaded File
-    if is_s3_file_url(doc.file_url) and not doc.get("s3_file_key"):
+    if is_s3_file_url(doc.file_url):
         return _link_file_to_s3(doc)
 
     """
@@ -195,23 +214,32 @@ def _link_file_to_s3(file):
     """
     update `file_name` and `s3_file_key` by parsing `file_url`.
     """
-    file_url = urlparse(file.file_url)
-    query = parse_qs(file_url.query)
-
-    if "file_name" in query and "key" in query:
-        check_key_access(query["key"][0], file)
-        file.db_set(
-            {
-                "file_name": query["file_name"][0],
-                "s3_file_key": query["key"][0],
-            }
-        )
+    key = get_key_from_url(file.file_url)
+    if not key:
         return
 
-    key = get_key_from_public_url(file.file_url)
-    if key:
-        check_key_access(key, file)
-        file.db_set("s3_file_key", key)
+    # a key no File has would open its object to this File's owner
+    if not get_files_with_key(key):
+        frappe.throw(_("A File can only take the S3 key of an existing File"))
+
+    check_key_access(key, file)
+    values = {"s3_file_key": key, "public_until": get_public_until(key)}
+    # only the private URL has a query
+    query = parse_qs(urlparse(file.file_url).query)
+    if "file_name" in query:
+        values["file_name"] = query["file_name"][0]
+
+    file.db_set(values)
+
+
+def get_key_from_url(file_url):
+    # the private URL names the key; the public one is the object's own
+    url = urlparse(file_url)
+    route = (url.scheme, url.netloc, url.path)
+    if route == ("", "", "/api/method/frappe_s3_attachment.controller.generate_file"):
+        return parse_qs(url.query).get("key", [None])[0]
+
+    return get_key_from_public_url(file_url)
 
 
 def get_key_from_public_url(file_url, s3=None):
@@ -264,7 +292,10 @@ def _upload_file_to_s3(file, s3=None):
         }
     )
 
+    # validate lets only this upload change a File's key
+    file.flags.s3_upload = True
     file.save()
+    file.flags.s3_upload = False
     os.remove(file_path)
 
     if not file.attached_to_doctype:
@@ -304,8 +335,7 @@ def check_key_access(key, file=None):
     # generate_file serves an object to anyone who can read a File with its key, so a
     # File may only take a key whose existing Files the user can read. Copies share the
     # object, so reading any one is enough, as core's find_file_by_url decides for local
-    # files. A key no File has yet passes, as core's validate_private_file_access does
-    # for file URLs.
+    # files. A key no File has yet passes here; only the upload may give a File one.
     files = get_files_with_key(key)
     if files and not any(
         frappe.has_permission("File", "read", doc=name) for name in files
