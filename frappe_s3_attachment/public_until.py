@@ -18,6 +18,7 @@ from frappe_s3_attachment.utils import strip_non_ascii
 # stays under the long queue's 25-minute timeout, with room for the File in progress
 TIME_BUDGET = 20 * 60
 BATCH_SIZE = 500
+ENABLE_JOB = "s3_make_expired_files_private"
 
 
 @frappe.whitelist(methods=["GET", "POST"])
@@ -54,6 +55,11 @@ def make_public_until(file, until):
 def make_expired_files_private():
     from frappe_s3_attachment.controller import S3Operations
 
+    # opt-in per site: site_config.json is not part of a database backup, so a test site
+    # restored from prod, which may reach prod's bucket, flips no ACLs
+    if not frappe.conf.get(ENABLE_JOB):
+        return
+
     if not frappe.get_meta("File").has_field("public_until"):
         return
 
@@ -73,6 +79,24 @@ def make_expired_files_private():
 
         # failed Files stay public; paging past them reads each File once a run
         after = rows[-1]
+
+
+def has_copy_kept_public(file, now):
+    copies = frappe.get_all(
+        "File",
+        filters={
+            "s3_file_key": file.s3_file_key,
+            "is_private": 0,
+            "name": ("!=", file.name),
+        },
+        fields=["s3_file_key", "public_until"],
+    )
+    # the column's collation matches more keys than S3 does
+    return any(
+        copy.s3_file_key == file.s3_file_key
+        and not (copy.public_until and copy.public_until <= now)
+        for copy in copies
+    )
 
 
 def get_public_until(key):
@@ -146,7 +170,15 @@ def make_private(name, now, s3):
     try:
         file = frappe.get_doc("File", name)
         # skip a copy an earlier File took along, or a date extended since the query
-        if not file.is_private and file.public_until and file.public_until <= now:
+        expired = not file.is_private and file.public_until and file.public_until <= now
+        if expired and has_copy_kept_public(file, now):
+            # the copies share the object, so a copy without a date, or with a later
+            # one, keeps it public; logged to the file as the job meets it every run
+            frappe.logger("frappe_s3_attachment").warning(
+                f"File {name}: a public copy of {file.s3_file_key} has no date or a "
+                "later one, so it stays public"
+            )
+        elif expired:
             file.is_private = 1
             file.flags.s3 = s3
             # a backlog of millions of Files would fill tabVersion with flips

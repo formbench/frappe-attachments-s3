@@ -48,7 +48,11 @@ link or make the file public until a date.
   date stays public with no end.
 
 The File field "Public until" (S3 files only) holds the date. An hourly job makes
-public files private once their date has passed. Making a file private clears the
+public files private once their date has passed, on sites whose `site_config.json`
+sets `"s3_make_expired_files_private": 1`. The setting stays out of database backups,
+so a site restored from a backup flips no ACLs until it is set there. The job only
+touches Files with a date, and leaves an object public while any public copy of it
+has no date or a later one. Making a file private clears the
 date. Copies of a file share its S3 object, so they share the date too, and a new
 copy takes it.
 

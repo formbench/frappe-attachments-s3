@@ -15,6 +15,7 @@ from frappe_s3_attachment.controller import (
     make_public_until,
 )
 from frappe_s3_attachment.overrides.file import S3File
+from frappe_s3_attachment.public_until import ENABLE_JOB
 from frappe_s3_attachment.tests.test_controller import (
     USER_WITHOUT_ACCESS,
     enable_s3,
@@ -358,6 +359,37 @@ class TestPublicUntil(FrappeTestCase):
             run_job()
         self.assertEqual(frappe.db.get_value("File", file.name, "is_private"), 1)
 
+    def test_a_copy_without_a_date_keeps_the_object_public(self):
+        key = f"{FOLDER}/b6_label.pdf"
+        dated, undated, later = (insert_s3_file(key, "label.pdf") for _ in range(3))
+        make_public(dated, self.now - timedelta(hours=1))
+        # a direct database update can date some copies only
+        undated.db_set("public_until", None)
+        later.db_set("public_until", self.now + timedelta(hours=1))
+        for copy in (undated, later):
+            with self.subTest(copy=copy.name):
+                with patch.object(
+                    S3Operations, "set_file_permission"
+                ) as set_file_permission:
+                    run_job()
+                set_file_permission.assert_not_called()
+                self.assertEqual(
+                    frappe.db.get_value("File", dated.name, "is_private"), 0
+                )
+                copy.db_set("public_until", self.now - timedelta(hours=1))
+
+        with patch.object(S3Operations, "set_file_permission") as set_file_permission:
+            run_job()
+        set_file_permission.assert_called_once_with(key, 1)
+
+    def test_the_job_only_runs_where_the_site_config_enables_it(self):
+        file = insert_s3_file(f"{FOLDER}/b7_label.pdf", "label.pdf")
+        make_public(file, self.now - timedelta(hours=1))
+        with patch.object(S3Operations, "set_file_permission") as set_file_permission:
+            run_job(enabled=False)
+        set_file_permission.assert_not_called()
+        self.assertEqual(frappe.db.get_value("File", file.name, "is_private"), 0)
+
     def test_the_job_stops_at_its_time_budget(self):
         file = insert_s3_file(f"{FOLDER}/b3_label.pdf", "label.pdf")
         make_public(file, self.now - timedelta(hours=1))
@@ -374,12 +406,12 @@ def make_public(file, public_until=None):
         file.save()
 
 
-def run_job(commit=None):
+def run_job(commit=None, enabled=True):
     # the job commits each File and rolls a failed one back, which would end the
     # test's transaction
-    with patch.object(frappe.db, "commit", side_effect=commit), patch.object(
-        frappe.db, "rollback"
-    ) as rollback:
+    with patch.dict(frappe.local.conf, {ENABLE_JOB: enabled}), patch.object(
+        frappe.db, "commit", side_effect=commit
+    ), patch.object(frappe.db, "rollback") as rollback:
         make_expired_files_private()
 
     return rollback
