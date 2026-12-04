@@ -70,6 +70,22 @@ class TestPublicUntil(FrappeTestCase):
         set_file_permission.assert_not_called()
         self.assertEqual(frappe.db.get_value("File", file.name, "is_private"), 1)
 
+    def test_a_reader_of_the_attached_document_gets_a_temporary_url(self):
+        # core's File permission lets whoever reads the document read its private
+        # Files, as for a Shipping Label's label
+        todo = frappe.get_doc(
+            {"doctype": "ToDo", "description": "S3 label", "allocated_to": USER_WITH_READ}
+        ).insert()
+        key = f"{FOLDER}/a16_label.pdf"
+        file = insert_s3_file(key, "label.pdf")
+        file.db_set({"attached_to_doctype": "ToDo", "attached_to_name": todo.name})
+        frappe.set_user(USER_WITH_READ)
+        url = get_temporary_url(file.name)["url"]
+        self.assertTrue(urlparse(url).path.endswith(key))
+        frappe.set_user(USER_WITHOUT_ACCESS)
+        with self.assertRaises(frappe.PermissionError):
+            get_temporary_url(file.name)
+
     def test_a_user_without_read_access_gets_no_temporary_url(self):
         file = insert_s3_file(f"{FOLDER}/a3_label.pdf", "label.pdf")
         frappe.set_user(USER_WITHOUT_ACCESS)
