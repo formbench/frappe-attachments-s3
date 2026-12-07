@@ -15,6 +15,7 @@ from frappe.utils import get_site_path, now_datetime
 
 # clients and hooks reach the endpoints and the job by this module's path
 from frappe_s3_attachment.public_until import (  # noqa: F401
+    get_attachment_url,
     get_attachments,
     get_public_until,
     get_temporary_url,

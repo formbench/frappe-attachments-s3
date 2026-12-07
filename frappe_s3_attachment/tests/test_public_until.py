@@ -10,6 +10,7 @@ from frappe.utils import CallbackManager, get_system_timezone, now_datetime
 
 from frappe_s3_attachment.controller import (
     S3Operations,
+    get_attachment_url,
     get_attachments,
     get_temporary_url,
     make_expired_files_private,
@@ -128,6 +129,37 @@ class TestPublicUntil(FrappeTestCase):
         frappe.set_user(USER_WITHOUT_ACCESS)
         with self.assertRaises(frappe.PermissionError):
             get_attachments("ToDo", todo.name)
+
+    def test_a_reader_of_a_document_gets_a_link_to_its_file_in_one_call(self):
+        todo = frappe.get_doc(
+            {"doctype": "ToDo", "description": "S3 link", "allocated_to": USER_WITH_READ}
+        ).insert()
+        key = f"{FOLDER}/a18_label.pdf"
+        file = insert_s3_file(key, "label.pdf")
+        file.db_set({"attached_to_doctype": "ToDo", "attached_to_name": todo.name})
+        unattached = insert_s3_file(f"{FOLDER}/a19_label.pdf", "label.pdf")
+
+        frappe.set_user(USER_WITH_READ)
+        for result in (
+            get_attachment_url("ToDo", todo.name, file=file.name),
+            get_attachment_url("ToDo", todo.name, key=key),
+        ):
+            self.assertTrue(urlparse(result["url"]).path.endswith(key))
+            self.assertGreater(result["expires_in"], 0)
+
+        frappe.set_user("Administrator")
+        for file_or_key in (
+            {"file": unattached.name},
+            {"key": unattached.s3_file_key},
+            {"key": key.upper()},
+            {},
+        ):
+            with self.assertRaises(frappe.DoesNotExistError):
+                get_attachment_url("ToDo", todo.name, **file_or_key)
+
+        frappe.set_user(USER_WITHOUT_ACCESS)
+        with self.assertRaises(frappe.PermissionError):
+            get_attachment_url("ToDo", todo.name, file=file.name)
 
     def test_the_files_of_a_missing_document_are_not_found(self):
         for doctype, name in (

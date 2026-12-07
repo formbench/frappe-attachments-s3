@@ -78,6 +78,27 @@ def get_attachments(doctype, name):
     return files
 
 
+@frappe.whitelist(methods=["GET", "POST"])
+def get_attachment_url(doctype, name, file=None, key=None):
+    # get_attachments and get_temporary_url in one round trip, for a printer waiting
+    # on the link. A File docname wins; the S3 key finds Files of older clients.
+    if not (file and isinstance(file, str)) and not (key and isinstance(key, str)):
+        frappe.throw(_("File not found"), frappe.DoesNotExistError)
+
+    attachment = next(
+        (
+            attachment
+            for attachment in get_attachments(doctype, name)
+            if (attachment.name == file if file else attachment.s3_file_key == key)
+        ),
+        None,
+    )
+    if not attachment:
+        frappe.throw(_("File not found"), frappe.DoesNotExistError)
+
+    return get_temporary_url(attachment.name)
+
+
 @frappe.whitelist(methods=["POST"])
 def make_public_until(file, until):
     until = parse_until(until)
