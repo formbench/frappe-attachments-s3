@@ -29,7 +29,7 @@ Frappe app to make file upload automatically upload and read from s3.
    to be migrated to s3.
 4. Delete From Cloud when selected deletes the file form s3 bucket whenever a file
    is deleted from ui. By default the Delete from cloud will be unchecked; the
-   object then stays, and deleting the last File of a public object makes it private.
+   object then stays, and deleting the last public File of an object makes it private.
 
 #### Temporary links and "Public until"
 

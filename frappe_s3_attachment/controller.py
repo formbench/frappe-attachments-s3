@@ -422,13 +422,21 @@ def migrate_existing_files():
 def delete_file_from_s3(doc, method):
     """Delete file from s3"""
     key = doc.get("s3_file_key")
-    # copies share the object, so it goes with the last of them
-    if not key or any(name != doc.name for name in get_files_with_key(key)):
+    if not key:
+        return
+
+    # copies share the object, so it goes with the last of them, and public access with
+    # the last public one: a private copy can link to a public object by its private URL
+    is_last = not any(name != doc.name for name in get_files_with_key(key))
+    is_last_public = not cint(doc.is_private) and not any(
+        name != doc.name for name in get_files_with_key(key, {"is_private": 0})
+    )
+    if not (is_last or is_last_public):
         return
 
     s3 = S3Operations()
-    s3.delete_file(key)
-    # with "Delete From Cloud" off the object stays, and no File is left to make it
-    # private
-    if not s3.settings.delete_file_from_cloud and not cint(doc.is_private):
+    if is_last:
+        s3.delete_file(key)
+    # with "Delete From Cloud" off the object stays
+    if is_last_public and not (is_last and s3.settings.delete_file_from_cloud):
         s3.set_file_permission(key, True)
