@@ -224,7 +224,10 @@ def _link_file_to_s3(file):
         frappe.throw(_("A File can only take the S3 key of an existing File"))
 
     check_key_access(key, file)
-    values = {"s3_file_key": key, "public_until": get_public_until(key)}
+    values = {
+        "s3_file_key": key,
+        "public_until": None if cint(file.is_private) else get_public_until(key),
+    }
     # only the private URL has a query
     query = parse_qs(urlparse(file.file_url).query)
     if "file_name" in query:
