@@ -327,6 +327,12 @@ class TestPublicUntil(FrappeTestCase):
             }
         ).insert()
         self.assertEqual(keyed.public_until, until)
+        # the private URL links a private copy, and a private File carries no date
+        private = insert_s3_file(key, "flyer.pdf")
+        self.assertEqual(
+            frappe.db.get_value("File", private.name, ["is_private", "public_until"]),
+            (1, None),
+        )
 
     def test_cores_attachment_copy_shares_the_object(self):
         key = f"{FOLDER}/a14_flyer.pdf"
