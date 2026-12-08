@@ -428,8 +428,8 @@ def delete_file_from_s3(doc, method):
     if not key:
         return
 
-    # copies share the object, so it goes with the last of them, and public access with
-    # the last public one: a private copy can link to a public object by its private URL
+    # the object goes with its last File, public access with its last public File (a
+    # private copy can link to a public object by its private URL)
     is_last = not any(name != doc.name for name in get_files_with_key(key))
     is_last_public = not cint(doc.is_private) and not any(
         name != doc.name for name in get_files_with_key(key, {"is_private": 0})
@@ -440,6 +440,6 @@ def delete_file_from_s3(doc, method):
     s3 = S3Operations()
     if is_last:
         s3.delete_file(key)
-    # with "Delete From Cloud" off the object stays
+    # unless "Delete From Cloud" just took the object
     if is_last_public and not (is_last and s3.settings.delete_file_from_cloud):
         s3.set_file_permission(key, True)

@@ -108,16 +108,14 @@ def make_public_until(file, until):
 
     if file.is_private:
         file.update({"is_private": 0, "public_until": until})
+        file.save()
     else:
-        # copies share the object, so the date in effect across them may cover the
-        # request already
+        # the date in effect across the copies may cover the request already
         in_effect = get_public_until(file.s3_file_key)
-        if not in_effect or in_effect >= until:
-            return {"file_url": file.file_url, "public_until": in_effect}
+        if in_effect and in_effect < until:
+            file.public_until = until
+            file.save()
 
-        file.public_until = until
-
-    file.save()
     # an undated or later public copy can keep the object public longer than this File
     return {
         "file_url": file.file_url,
@@ -173,8 +171,7 @@ def has_copy_kept_public(file, now):
 
 
 def get_public_until(key):
-    # the date in effect across the public copies, as the job sees it: the latest, or
-    # none while one has none
+    # the date in effect, as the job sees it: the latest, or none while a copy has none
     files = frappe.get_all(
         "File",
         filters={"s3_file_key": key, "is_private": 0},

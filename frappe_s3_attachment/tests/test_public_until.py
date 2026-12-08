@@ -662,8 +662,7 @@ def make_public(file, public_until=None):
 
 
 def end_transaction(end):
-    # commit's or rollback's own steps, without the statements that would end the
-    # test's transaction
+    # commit's or rollback's steps without the SQL that would end the test's transaction
     with patch.object(frappe.db, "sql"):
         end()
 

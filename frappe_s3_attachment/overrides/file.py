@@ -173,8 +173,7 @@ class S3File(File):
 
         copies = self.get_copies_to_update()
         if copies and self.public_until:
-            # a public copy keeps a later date or none, which keeps the object public
-            # for the job, and its own date stays in force once this File is gone
+            # extend only: a public copy keeps its own date when it is later or none
             frappe.db.set_value(
                 "File",
                 {
@@ -204,9 +203,7 @@ def update_existing_file_docs(doc, copies):
         return
 
     # Update is private and file url of all file docs that point to the same file
-    # (made public, a copy that is public already keeps its date unless this one is
-    # later; the date comes first, as MariaDB reads is_private as it stands after
-    # earlier assignments)
+    # (a public copy keeps a later date or none; set first, before is_private changes)
     frappe.db.sql(
         """
         UPDATE `tabFile`
@@ -232,9 +229,8 @@ def update_existing_file_docs(doc, copies):
 
 
 def undo_on_rollback(undo):
-    # commit() empties after_rollback before it runs the before_commit hooks, so a
-    # failing hook, or COMMIT itself, would roll back without the undo. A hook puts it
-    # back; a commit that went through turns it off for later rollbacks.
+    # commit() empties after_rollback before its before_commit hooks run, so one of
+    # them, or COMMIT, failing would lose the undo: re-queue it there, drop it on commit
     state = {"is_committed": False}
 
     def undo_unless_committed():
