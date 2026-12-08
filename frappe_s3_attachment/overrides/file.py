@@ -143,11 +143,9 @@ class S3File(File):
             raise
 
         if not self.is_private:
-            # a save failing from here on keeps the row private; its rollback must do
-            # the same for the object
-            frappe.db.after_rollback.add(
-                partial(s3.set_file_permission, self.s3_file_key, True)
-            )
+            # a save or commit failing from here on keeps the row private; its rollback
+            # must do the same for the object
+            undo_on_rollback(partial(s3.set_file_permission, self.s3_file_key, True))
 
         self.file_url = s3.get_file_url(
             self.s3_file_key, self.file_name, self.is_private
@@ -217,3 +215,20 @@ def update_existing_file_docs(doc, copies):
             copies=copies,
         ),
     )
+
+
+def undo_on_rollback(undo):
+    # commit() empties after_rollback before it runs the before_commit hooks, so a
+    # failing hook, or COMMIT itself, would roll back without the undo. A hook puts it
+    # back; a commit that went through turns it off for later rollbacks.
+    state = {"is_committed": False}
+
+    def undo_unless_committed():
+        if not state["is_committed"]:
+            undo()
+
+    frappe.db.after_rollback.add(undo_unless_committed)
+    frappe.db.before_commit.add(
+        partial(frappe.db.after_rollback.add, undo_unless_committed)
+    )
+    frappe.db.after_commit.add(partial(state.update, is_committed=True))
