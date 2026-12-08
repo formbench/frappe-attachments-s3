@@ -172,15 +172,16 @@ class S3File(File):
             return
 
         copies = self.get_copies_to_update()
-        if copies:
-            # a copy with a later date or none keeps the object public for the job, so
-            # it keeps that date
-            filters = {"name": ("in", copies)}
-            if self.public_until:
-                filters["public_until"] = ("<", self.public_until)
+        if copies and self.public_until:
+            # a public copy keeps a later date or none, which keeps the object public
+            # for the job, and its own date stays in force once this File is gone
             frappe.db.set_value(
                 "File",
-                filters,
+                {
+                    "name": ("in", copies),
+                    "is_private": 0,
+                    "public_until": ("<", self.public_until),
+                },
                 "public_until",
                 self.public_until,
                 update_modified=False,
@@ -203,13 +204,21 @@ def update_existing_file_docs(doc, copies):
         return
 
     # Update is private and file url of all file docs that point to the same file
+    # (made public, a copy that is public already keeps its date unless this one is
+    # later; the date comes first, as MariaDB reads is_private as it stands after
+    # earlier assignments)
     frappe.db.sql(
         """
         UPDATE `tabFile`
         SET
+            public_until = IF(
+                %(is_private)s = 0 AND is_private = 0
+                    AND IFNULL(public_until >= %(public_until)s, 1),
+                public_until,
+                %(public_until)s
+            ),
             file_url = %(file_url)s,
-            is_private = %(is_private)s,
-            public_until = %(public_until)s
+            is_private = %(is_private)s
         WHERE
             name in %(copies)s
     """,

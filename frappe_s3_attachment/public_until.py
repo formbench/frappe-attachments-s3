@@ -108,15 +108,16 @@ def make_public_until(file, until):
 
     if file.is_private:
         file.update({"is_private": 0, "public_until": until})
-        file.save()
-    elif file.public_until:
-        # copies share the object, so this extends the date in effect across them
+    else:
+        # copies share the object, so the date in effect across them may cover the
+        # request already
         in_effect = get_public_until(file.s3_file_key)
-        until = max(until, in_effect) if in_effect else None
-        if until != file.public_until:
-            file.public_until = until
-            file.save()
+        if not in_effect or in_effect >= until:
+            return {"file_url": file.file_url, "public_until": in_effect}
 
+        file.public_until = until
+
+    file.save()
     return {"file_url": file.file_url, "public_until": file.public_until}
 
 

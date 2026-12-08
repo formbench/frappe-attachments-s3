@@ -65,7 +65,7 @@ touches Files with a date, and leaves an object public while any public copy of 
 has no date or a later one. Making a file private clears the
 date. Copies of a file share its S3 object, so they share the date in effect: the
 latest of theirs, or none while one has none. A new copy takes it, and a new date
-never shortens or adds a date to another copy.
+only ever extends an earlier date on another public copy.
 
 #### License
 
