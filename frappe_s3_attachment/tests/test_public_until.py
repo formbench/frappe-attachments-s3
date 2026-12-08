@@ -426,8 +426,10 @@ class TestPublicUntil(FrappeTestCase):
         until = self.now + timedelta(days=2)
         with patch.object(S3Operations, "set_file_permission"):
             result = make_public_until(private.name, str(until))
-        self.assertEqual(result["public_until"], until)
+        # the undated copy keeps the object public for good
+        self.assertIsNone(result["public_until"])
         for file, date in (
+            (private, until),
             (undated, None),
             (later, self.now + timedelta(days=14)),
             (earlier, until),

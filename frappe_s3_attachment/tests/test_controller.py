@@ -214,8 +214,14 @@ class TestGenerateFile(FrappeTestCase):
             file.save()
             # the private URL links a private copy to the public object
             private = insert_s3_file(key, "mixed.pdf")
-            set_file_permission.reset_mock()
+            # a failed ACL call keeps the File, so the delete can be tried again
+            set_file_permission.side_effect = frappe.ValidationError
+            with self.assertRaises(frappe.ValidationError):
+                file.delete()
+            self.assertTrue(frappe.db.exists("File", file.name))
+            set_file_permission.reset_mock(side_effect=True)
             file.delete()
+            set_file_permission.assert_called_once_with(key, True)
             delete_file.assert_not_called()
             private.delete()
         set_file_permission.assert_called_once_with(key, True)
