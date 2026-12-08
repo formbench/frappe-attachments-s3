@@ -1,4 +1,5 @@
 from datetime import timedelta, timezone
+from functools import partial
 from itertools import chain, repeat
 from unittest.mock import call, patch
 from urllib.parse import parse_qs, urlparse
@@ -225,6 +226,43 @@ class TestPublicUntil(FrappeTestCase):
             set_file_permission.call_args_list, [call(key, 0), call(key, True)]
         )
 
+    def test_a_failed_commit_leaves_the_object_private(self):
+        failed, committed = (
+            insert_s3_file(f"{FOLDER}/a20_{name}", name)
+            for name in ("failed.pdf", "committed.pdf")
+        )
+        until = str(self.now + timedelta(days=14))
+        # the test's savepoints leave earlier tests' callbacks queued
+        queues = {
+            queue: CallbackManager()
+            for queue in (
+                "before_commit",
+                "after_commit",
+                "before_rollback",
+                "after_rollback",
+            )
+        }
+        with patch.multiple(frappe.db, **queues), patch.object(
+            S3Operations, "set_file_permission"
+        ) as set_file_permission:
+            make_public_until(failed.name, until)
+            frappe.db.before_commit.add(partial(frappe.throw, "A hook failed"))
+            with self.assertRaisesRegex(frappe.ValidationError, "A hook failed"):
+                end_transaction(frappe.db.commit)
+            end_transaction(frappe.db.rollback)
+            # a rollback after the commit leaves the object public
+            make_public_until(committed.name, until)
+            end_transaction(frappe.db.commit)
+            end_transaction(frappe.db.rollback)
+        self.assertEqual(
+            set_file_permission.call_args_list,
+            [
+                call(failed.s3_file_key, 0),
+                call(failed.s3_file_key, True),
+                call(committed.s3_file_key, 0),
+            ],
+        )
+
     def test_a_failed_acl_call_is_undone(self):
         key = f"{FOLDER}/a13_label.pdf"
         file = insert_s3_file(key, "label.pdf")
@@ -321,6 +359,41 @@ class TestPublicUntil(FrappeTestCase):
             frappe.db.get_value("File", copy.name, "public_until"),
             until + timedelta(days=7),
         )
+
+    def test_a_new_date_neither_shortens_nor_dates_a_copy(self):
+        key = f"{FOLDER}/a21_label.pdf"
+        file, earlier, later, undated = (
+            insert_s3_file(key, "label.pdf") for _ in range(4)
+        )
+        make_public(file, self.now + timedelta(days=1))
+        # backdating or a direct update can leave the copies apart
+        later.db_set("public_until", self.now + timedelta(days=14))
+        undated.db_set("public_until", None)
+        file.public_until = self.now + timedelta(days=2)
+        file.save()
+        for copy, date in (
+            (earlier, self.now + timedelta(days=2)),
+            (later, self.now + timedelta(days=14)),
+            (undated, None),
+        ):
+            self.assertEqual(frappe.db.get_value("File", copy.name, "public_until"), date)
+
+    def test_extending_a_copy_keeps_the_date_in_effect(self):
+        # a copy with a later date, or none, keeps the object public that long
+        for index, kept in enumerate((self.now + timedelta(days=14), None)):
+            with self.subTest(kept=kept):
+                key = f"{FOLDER}/a22_{index}_label.pdf"
+                file, copy = (insert_s3_file(key, "label.pdf") for _ in range(2))
+                make_public(file, self.now + timedelta(days=1))
+                copy.db_set("public_until", kept)
+                result = make_public_until(
+                    file.name, str(self.now + timedelta(days=2))
+                )
+                self.assertEqual(result["public_until"], kept)
+                for name in (file.name, copy.name):
+                    self.assertEqual(
+                        frappe.db.get_value("File", name, "public_until"), kept
+                    )
 
     def test_a_public_file_without_a_date_stays_public_for_good(self):
         file = insert_s3_file(f"{FOLDER}/a6_manual.pdf", "manual.pdf")
@@ -459,6 +532,44 @@ class TestPublicUntil(FrappeTestCase):
             run_job()
         self.assertEqual(frappe.db.get_value("File", file.name, "is_private"), 1)
 
+    def test_the_job_updates_only_a_field_that_holds_the_files_url(self):
+        # ToDo has no field "attachment", as for an Attach field in a child table
+        todo = frappe.get_doc({"doctype": "ToDo", "description": "S3 child"}).insert()
+        current, replaced, in_child = (
+            insert_s3_file(f"{FOLDER}/b8_{name}", name)
+            for name in ("current.png", "replaced.png", "child.pdf")
+        )
+        for file, doctype, name, field in (
+            (current, "User", USER_WITH_READ, "user_image"),
+            (replaced, "User", USER_WITHOUT_ACCESS, "user_image"),
+            (in_child, "ToDo", todo.name, "attachment"),
+        ):
+            make_public(file, self.now - timedelta(hours=1))
+            file.db_set(
+                {
+                    "attached_to_doctype": doctype,
+                    "attached_to_name": name,
+                    "attached_to_field": field,
+                }
+            )
+        frappe.db.set_value("User", USER_WITH_READ, "user_image", current.file_url)
+        frappe.db.set_value("User", USER_WITHOUT_ACCESS, "user_image", "/files/new.png")
+
+        with patch.object(S3Operations, "set_file_permission"), patch(
+            "frappe.log_error"
+        ) as log_error:
+            run_job()
+        log_error.assert_not_called()
+        self.assertEqual(
+            frappe.db.get_value("User", USER_WITH_READ, "user_image"),
+            frappe.db.get_value("File", current.name, "file_url"),
+        )
+        self.assertEqual(
+            frappe.db.get_value("User", USER_WITHOUT_ACCESS, "user_image"),
+            "/files/new.png",
+        )
+        self.assertEqual(frappe.db.get_value("File", in_child.name, "is_private"), 1)
+
     def test_a_copy_without_a_date_keeps_the_object_public(self):
         key = f"{FOLDER}/b6_label.pdf"
         dated, undated, later = (insert_s3_file(key, "label.pdf") for _ in range(3))
@@ -504,6 +615,13 @@ def make_public(file, public_until=None):
     with patch.object(S3Operations, "set_file_permission"):
         file.update({"is_private": 0, "public_until": public_until})
         file.save()
+
+
+def end_transaction(end):
+    # commit's or rollback's own steps, without the statements that would end the
+    # test's transaction
+    with patch.object(frappe.db, "sql"):
+        end()
 
 
 def run_job(commit=None, enabled=True):

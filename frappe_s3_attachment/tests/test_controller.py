@@ -177,6 +177,31 @@ class TestGenerateFile(FrappeTestCase):
             last.delete()
         delete_file.assert_called_once_with(key)
 
+    def test_a_kept_object_turns_private_with_its_last_public_file(self):
+        kept, deleted, private = (
+            f"ci/2026/10/23/File/uvwx9012_{name}.pdf"
+            for name in ("kept", "deleted", "private")
+        )
+        file, copy = (insert_s3_file(kept, "kept.pdf") for _ in range(2))
+        other = insert_s3_file(deleted, "deleted.pdf")
+        with patch.object(
+            S3Operations, "set_file_permission"
+        ) as set_file_permission, patch.object(S3Operations, "delete_file"):
+            for public in (file, other):
+                public.is_private = 0
+                public.save()
+            set_file_permission.reset_mock()
+            copy.delete()
+            set_file_permission.assert_not_called()
+            file.delete()
+            insert_s3_file(private, "private.pdf").delete()
+            # "Delete From Cloud" takes the object itself
+            frappe.db.set_single_value(
+                "S3 File Attachment Settings", "delete_file_from_cloud", 1
+            )
+            other.delete()
+        set_file_permission.assert_called_once_with(kept, True)
+
     def test_making_a_copy_public_needs_write_access_to_the_others(self):
         frappe.set_user(USER_WITH_COPY)
         file = insert_s3_file(KEY, "public-copy.pdf")
