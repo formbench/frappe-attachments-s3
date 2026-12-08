@@ -118,7 +118,11 @@ def make_public_until(file, until):
         file.public_until = until
 
     file.save()
-    return {"file_url": file.file_url, "public_until": file.public_until}
+    # an undated or later public copy can keep the object public longer than this File
+    return {
+        "file_url": file.file_url,
+        "public_until": get_public_until(file.s3_file_key),
+    }
 
 
 def make_expired_files_private():
