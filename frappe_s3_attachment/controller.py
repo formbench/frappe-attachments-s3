@@ -11,7 +11,7 @@ from urllib.parse import urlparse, parse_qs, quote, unquote
 
 import frappe
 from frappe import _, bold
-from frappe.utils import get_site_path, now_datetime
+from frappe.utils import cint, get_site_path, now_datetime
 
 # clients and hooks reach the endpoints and the job by this module's path
 from frappe_s3_attachment.public_until import (  # noqa: F401
@@ -428,3 +428,7 @@ def delete_file_from_s3(doc, method):
 
     s3 = S3Operations()
     s3.delete_file(key)
+    # with "Delete From Cloud" off the object stays, and no File is left to make it
+    # private
+    if not s3.settings.delete_file_from_cloud and not cint(doc.is_private):
+        s3.set_file_permission(key, True)
