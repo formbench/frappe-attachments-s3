@@ -109,9 +109,13 @@ def make_public_until(file, until):
     if file.is_private:
         file.update({"is_private": 0, "public_until": until})
         file.save()
-    elif file.public_until and until > file.public_until:
-        file.public_until = until
-        file.save()
+    elif file.public_until:
+        # copies share the object, so this extends the date in effect across them
+        in_effect = get_public_until(file.s3_file_key)
+        until = max(until, in_effect) if in_effect else None
+        if until != file.public_until:
+            file.public_until = until
+            file.save()
 
     return {"file_url": file.file_url, "public_until": file.public_until}
 
@@ -164,14 +168,16 @@ def has_copy_kept_public(file, now):
 
 
 def get_public_until(key):
-    # copies share the object, so a File joining them takes their date, the latest if
-    # they differ
+    # the date in effect across the public copies, as the job sees it: the latest, or
+    # none while one has none
     files = frappe.get_all(
-        "File", filters={"s3_file_key": key}, fields=["s3_file_key", "public_until"]
+        "File",
+        filters={"s3_file_key": key, "is_private": 0},
+        fields=["s3_file_key", "public_until"],
     )
     # the column's collation matches more keys than S3 does
     dates = [file.public_until for file in files if file.s3_file_key == key]
-    return max(filter(None, dates), default=None)
+    return None if None in dates else max(dates, default=None)
 
 
 def get_s3_file(name):

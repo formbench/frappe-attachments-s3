@@ -173,9 +173,14 @@ class S3File(File):
 
         copies = self.get_copies_to_update()
         if copies:
+            # a copy with a later date or none keeps the object public for the job, so
+            # it keeps that date
+            filters = {"name": ("in", copies)}
+            if self.public_until:
+                filters["public_until"] = ("<", self.public_until)
             frappe.db.set_value(
                 "File",
-                {"name": ("in", copies)},
+                filters,
                 "public_until",
                 self.public_until,
                 update_modified=False,
