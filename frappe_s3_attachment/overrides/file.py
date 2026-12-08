@@ -115,6 +115,15 @@ class S3File(File):
             # a File can outlive its document, which leaves no field to update
             and frappe.db.exists(self.attached_to_doctype, self.attached_to_name)
             and self.fetch_attached_to_field(self.file_url)
+            # core's checks: an Attach field in a child table is not on the document,
+            # and the field may hold another file by now
+            and frappe.get_meta(self.attached_to_doctype).has_field(
+                self.attached_to_field
+            )
+            and frappe.db.get_value(
+                self.attached_to_doctype, self.attached_to_name, self.attached_to_field
+            )
+            == self.file_url
         )
 
         # the expiry job brings one client for all its Files
