@@ -369,8 +369,10 @@ class TestPublicUntil(FrappeTestCase):
         # backdating or a direct update can leave the copies apart
         later.db_set("public_until", self.now + timedelta(days=14))
         undated.db_set("public_until", None)
-        file.public_until = self.now + timedelta(days=2)
-        file.save()
+        # extended, then made public for good on this File alone
+        for public_until in (self.now + timedelta(days=2), None):
+            file.public_until = public_until
+            file.save()
         for copy, date in (
             (earlier, self.now + timedelta(days=2)),
             (later, self.now + timedelta(days=14)),
@@ -378,22 +380,56 @@ class TestPublicUntil(FrappeTestCase):
         ):
             self.assertEqual(frappe.db.get_value("File", copy.name, "public_until"), date)
 
-    def test_extending_a_copy_keeps_the_date_in_effect(self):
+    def test_a_request_the_date_in_effect_covers_changes_nothing(self):
         # a copy with a later date, or none, keeps the object public that long
         for index, kept in enumerate((self.now + timedelta(days=14), None)):
             with self.subTest(kept=kept):
                 key = f"{FOLDER}/a22_{index}_label.pdf"
-                file, copy = (insert_s3_file(key, "label.pdf") for _ in range(2))
+                file, dated, copy = (insert_s3_file(key, "label.pdf") for _ in range(3))
                 make_public(file, self.now + timedelta(days=1))
                 copy.db_set("public_until", kept)
-                result = make_public_until(
-                    file.name, str(self.now + timedelta(days=2))
-                )
-                self.assertEqual(result["public_until"], kept)
-                for name in (file.name, copy.name):
-                    self.assertEqual(
-                        frappe.db.get_value("File", name, "public_until"), kept
+                # nothing to write, so no write access to the copies is needed either
+                with patch.object(S3File, "save") as save:
+                    result = make_public_until(
+                        file.name, str(self.now + timedelta(days=2))
                     )
+                save.assert_not_called()
+                self.assertEqual(result["public_until"], kept)
+                # once that copy is gone, the others' own dates are in force
+                with patch.object(
+                    S3Operations, "set_file_permission"
+                ) as set_file_permission:
+                    copy.delete()
+                set_file_permission.assert_not_called()
+                for name in (file.name, dated.name):
+                    self.assertEqual(
+                        frappe.db.get_value(
+                            "File", name, ["is_private", "public_until"]
+                        ),
+                        (0, self.now + timedelta(days=1)),
+                    )
+
+    def test_making_a_private_copy_public_keeps_the_others_dates(self):
+        key = f"{FOLDER}/a23_label.pdf"
+        undated, later, earlier = (insert_s3_file(key, "label.pdf") for _ in range(3))
+        make_public(undated)
+        later.db_set("public_until", self.now + timedelta(days=14))
+        earlier.db_set("public_until", self.now + timedelta(days=1))
+        # the private URL links a private copy to the public object
+        private = insert_s3_file(key, "label.pdf")
+        until = self.now + timedelta(days=2)
+        with patch.object(S3Operations, "set_file_permission"):
+            result = make_public_until(private.name, str(until))
+        self.assertEqual(result["public_until"], until)
+        for file, date in (
+            (undated, None),
+            (later, self.now + timedelta(days=14)),
+            (earlier, until),
+        ):
+            self.assertEqual(
+                frappe.db.get_value("File", file.name, ["is_private", "public_until"]),
+                (0, date),
+            )
 
     def test_a_public_file_without_a_date_stays_public_for_good(self):
         file = insert_s3_file(f"{FOLDER}/a6_manual.pdf", "manual.pdf")

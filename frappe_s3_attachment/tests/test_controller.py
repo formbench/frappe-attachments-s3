@@ -202,6 +202,25 @@ class TestGenerateFile(FrappeTestCase):
             other.delete()
         set_file_permission.assert_called_once_with(kept, True)
 
+    def test_a_private_copy_does_not_keep_the_object_public(self):
+        key = "ci/2026/10/23/File/uvwx9012_mixed.pdf"
+        file = insert_s3_file(key, "mixed.pdf")
+        with patch.object(
+            S3Operations, "set_file_permission"
+        ) as set_file_permission, patch.object(
+            S3Operations, "delete_file"
+        ) as delete_file:
+            file.is_private = 0
+            file.save()
+            # the private URL links a private copy to the public object
+            private = insert_s3_file(key, "mixed.pdf")
+            set_file_permission.reset_mock()
+            file.delete()
+            delete_file.assert_not_called()
+            private.delete()
+        set_file_permission.assert_called_once_with(key, True)
+        delete_file.assert_called_once_with(key)
+
     def test_making_a_copy_public_needs_write_access_to_the_others(self):
         frappe.set_user(USER_WITH_COPY)
         file = insert_s3_file(KEY, "public-copy.pdf")
