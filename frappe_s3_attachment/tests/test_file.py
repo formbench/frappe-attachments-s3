@@ -24,16 +24,16 @@ class TestSaveFileOnFilesystem(FrappeTestCase):
     # core finds the name free for both Files before either writes; the second one is
     # inserted while the first one uploads
     def test_files_inserted_at_the_same_time_upload_their_own_content(self):
-        uploads = {}
-        calls = []
+        uploads = []
+        second = []
 
         def upload(file_path, file_name, *args):
-            calls.append(file_name)
-            if len(calls) == 1:
-                insert_file("second")
+            if not second:
+                second.append(insert_file("second"))
             with open(file_path, "rb") as f:
-                uploads[f.read()] = file_name
-            return f"ci/{frappe.generate_hash()}_{file_name}"
+                content = f.read().decode()
+            uploads.append(file_name)
+            return f"ci/{content}/{file_name}"
 
         with (
             patch(
@@ -44,7 +44,9 @@ class TestSaveFileOnFilesystem(FrappeTestCase):
         ):
             first = insert_file("first")
 
-        self.assertEqual(uploads, {b"first": FILE_NAME, b"second": FILE_NAME})
+        self.assertEqual(uploads, [FILE_NAME, FILE_NAME])
+        self.assertEqual(first.s3_file_key, f"ci/first/{FILE_NAME}")
+        self.assertEqual(second[0].s3_file_key, f"ci/second/{FILE_NAME}")
         self.assertEqual(first.file_name, FILE_NAME)
 
 

@@ -69,15 +69,15 @@ class S3File(File):
         self.handle_public_until_changed()
 
     def save_file_on_filesystem(self):
-        if not is_uploaded_on_insert(self):
+        if not self.is_new() or not is_uploaded_on_insert(self):
             return super().save_file_on_filesystem()
 
         # core checks that the name is free before it writes, so Files inserted at the
         # same time (prepared reports of one minute) share a path, and the upload sends
         # and removes whatever is there by then. The local copy only lives until the
-        # upload, so it gets a path of its own; the File keeps its name.
+        # upload, which takes the name from file_name, so it gets a path of its own.
         file_name = self.file_name
-        self.file_name = f"{frappe.generate_hash(length=10)}_{file_name}"
+        self.file_name = frappe.generate_hash(length=20)
         try:
             return super().save_file_on_filesystem()
         finally:
