@@ -28,12 +28,11 @@ class TestSaveFileOnFilesystem(FrappeTestCase):
         second = []
 
         def upload(file_path, file_name, *args):
-            if not second:
+            uploads.append(file_name)
+            if len(uploads) == 1:
                 second.append(insert_file("second"))
             with open(file_path, "rb") as f:
-                content = f.read().decode()
-            uploads.append(file_name)
-            return f"ci/{content}/{file_name}"
+                return f"ci/{f.read().decode()}/{file_name}"
 
         with (
             patch(
