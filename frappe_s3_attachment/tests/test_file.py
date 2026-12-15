@@ -48,6 +48,21 @@ class TestSaveFileOnFilesystem(FrappeTestCase):
         self.assertEqual(second[0].s3_file_key, f"ci/second/{FILE_NAME}")
         self.assertEqual(first.file_name, FILE_NAME)
 
+    def test_a_file_that_stays_local_keeps_its_path(self):
+        file = insert_local_file()
+
+        self.assertEqual(file.file_url, f"/private/files/{file.file_name}")
+        self.assertTrue(file.exists_on_disk())
+
+    # "Optimize" on an image rewrites an existing File this way
+    def test_rewriting_an_existing_file_keeps_its_path(self):
+        file = insert_local_file()
+        file_url = file.file_url
+
+        file.save_file(content=frappe.generate_hash(), overwrite=True)
+
+        self.assertEqual(file.file_url, file_url)
+
 
 def insert_file(content):
     return frappe.get_doc(
@@ -58,3 +73,18 @@ def insert_file(content):
             "is_private": 1,
         }
     ).insert()
+
+
+def insert_local_file():
+    conf = {"ignore_s3_upload_for_doctype": ["User"]}
+    with patch.dict(frappe.local.conf, conf):
+        return frappe.get_doc(
+            {
+                "doctype": "File",
+                "file_name": f"{frappe.generate_hash(length=8)}.txt",
+                "content": frappe.generate_hash(),
+                "attached_to_doctype": "User",
+                "attached_to_name": "Administrator",
+                "is_private": 1,
+            }
+        ).insert()
