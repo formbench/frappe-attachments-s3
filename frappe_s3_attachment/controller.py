@@ -258,6 +258,14 @@ def get_key_from_public_url(file_url, s3=None):
         return file_url[len(prefix):]
 
 
+def is_uploaded_on_insert(file, settings=None):
+    settings = settings or frappe.get_cached_doc("S3 File Attachment Settings")
+    exclude_doctypes = frappe.local.conf.get("ignore_s3_upload_for_doctype") or [
+        "Data Import"
+    ]
+    return settings.is_enabled() and file.attached_to_doctype not in exclude_doctypes
+
+
 def _upload_file_to_s3(file, s3=None):
     if isinstance(file, str):
         file = frappe.get_doc("File", file)
@@ -265,11 +273,7 @@ def _upload_file_to_s3(file, s3=None):
     if not s3:
         s3 = S3Operations()
 
-    exclude_doctypes = frappe.local.conf.get("ignore_s3_upload_for_doctype") or [
-        "Data Import"
-    ]
-
-    if not s3.settings.is_enabled() or file.attached_to_doctype in exclude_doctypes:
+    if not is_uploaded_on_insert(file, s3.settings):
         return
 
     file_url = file.file_url.lstrip("/")
