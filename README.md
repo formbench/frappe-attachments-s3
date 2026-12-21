@@ -49,7 +49,7 @@ link or make the file public until a date.
   `get_temporary_url` for a link.
 - `GET|POST /api/method/frappe_s3_attachment.controller.get_attachment_url?doctype=<DocType>&name=<name>&file=<File name>`
   does both in one call: the temporary link to one of the document's S3 files, for
-  whoever may read the document and the file. Instead of `file`, `key=<S3 key>` picks
+  anyone who can read the document. Instead of `file`, `key=<S3 key>` picks
   the file by its object.
 - `POST /api/method/frappe_s3_attachment.controller.make_public_until` with `file` and
   `until` (`YYYY-MM-DD HH:MM:SS` in the system time zone, or ISO 8601 with an offset)
