@@ -11,7 +11,11 @@ PART="${1:-}"
 
 [ -z "$(git status --porcelain)" ] || { echo "Aborted: working tree not clean." >&2; exit 1; }
 git checkout main
-git pull --rebase
+git fetch origin main
+git merge --ff-only origin/main
+# only what is on GitHub's main: no local commits ride along, a failed run is reset first
+[ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] ||
+	{ echo "Aborted: local main has commits that are not on origin/main." >&2; exit 1; }
 
 current="$(sed -nE "s/^__version__ = '([0-9]+\.[0-9]+\.[0-9]+)'$/\1/p" "$VERSION_FILE")"
 [ -n "$current" ] || { echo "No __version__ found in $VERSION_FILE." >&2; exit 1; }
@@ -22,5 +26,6 @@ perl -pi -e "s/^__version__ = '\Q$current\E'\$/__version__ = '$version'/" "$VERS
 git add "$VERSION_FILE"
 git commit -m "release: v$version"$'\n\n'"press-deploy"
 git tag -a "v$version" -m "v$version"
-git push --follow-tags origin main
+# atomic: a tag whose main push is rejected would still deploy
+git push --atomic origin main "refs/tags/v$version"
 echo "Released v$version. CI runs on the tag, then fast-forwards production to it."
