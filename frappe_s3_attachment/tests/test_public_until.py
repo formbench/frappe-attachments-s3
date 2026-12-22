@@ -6,6 +6,7 @@ from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
 
 import frappe
+from frappe.permissions import setup_custom_perms
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import CallbackManager, get_system_timezone, now_datetime
 
@@ -83,6 +84,35 @@ class TestPublicUntil(FrappeTestCase):
         file = insert_s3_file(key, "label.pdf")
         file.db_set({"attached_to_doctype": "ToDo", "attached_to_name": todo.name})
         frappe.set_user(USER_WITH_READ)
+        url = get_temporary_url(file.name)["url"]
+        self.assertTrue(urlparse(url).path.endswith(key))
+        frappe.set_user(USER_WITHOUT_ACCESS)
+        with self.assertRaises(frappe.PermissionError):
+            get_temporary_url(file.name)
+
+    def test_a_reader_of_the_attached_document_needs_no_file_role(self):
+        # as on prod, where a role reads only the Files its user owns, for a Website
+        # User with no role of its own, like ehrencare's
+        restrict_file_read_to_owner(self)
+        user = frappe.get_doc(
+            {
+                "doctype": "User",
+                "email": "s3-website-reader@example.com",
+                "first_name": "S3",
+                "user_type": "Website User",
+                "send_welcome_email": 0,
+            }
+        ).insert()
+        self.assertEqual(set(frappe.get_roles(user.name)), {"All", "Guest"})
+        todo = frappe.get_doc(
+            {"doctype": "ToDo", "description": "S3 label", "allocated_to": user.name}
+        ).insert()
+        key = f"{FOLDER}/a24_label.pdf"
+        file = insert_s3_file(key, "label.pdf")
+        file.db_set({"attached_to_doctype": "ToDo", "attached_to_name": todo.name})
+        self.assertFalse(frappe.has_permission("File", "read", doc=file, user=user.name))
+
+        frappe.set_user(user.name)
         url = get_temporary_url(file.name)["url"]
         self.assertTrue(urlparse(url).path.endswith(key))
         frappe.set_user(USER_WITHOUT_ACCESS)
@@ -676,3 +706,13 @@ def run_job(commit=None, enabled=True):
         make_expired_files_private()
 
     return rollback
+
+
+def restrict_file_read_to_owner(test):
+    setup_custom_perms("File")
+    frappe.db.set_value(
+        "Custom DocPerm", {"parent": "File", "role": "All"}, "if_owner", 1
+    )
+    frappe.clear_cache(doctype="File")
+    # runs after tearDown's rollback, so the next test reads the standard permissions
+    test.addCleanup(frappe.clear_cache, doctype="File")

@@ -38,8 +38,10 @@ link or make the file public until a date.
 
 - `GET|POST /api/method/frappe_s3_attachment.controller.get_temporary_url?file=<File name>`
   returns `{"url": …, "expires_in": <seconds>}`: a presigned S3 link that shows the
-  file inline in the browser. It lives for "Signed URL expiry time" and needs the same
-  read access as a private file's download link.
+  file inline in the browser. It lives for "Signed URL expiry time" and follows core's
+  rule for downloading a private file: Administrator, the file's owner, a user it is
+  shared with, or anyone who can read the document it is attached to, with or without
+  read access to File.
 - `GET|POST /api/method/frappe_s3_attachment.controller.get_attachments?doctype=<DocType>&name=<name>`
   returns the document's S3 files, oldest first, to anyone who can read the document:
   `[{"name", "file_name", "file_type", "is_private", "file_url", "public_until",
@@ -47,7 +49,7 @@ link or make the file public until a date.
   `get_temporary_url` for a link.
 - `GET|POST /api/method/frappe_s3_attachment.controller.get_attachment_url?doctype=<DocType>&name=<name>&file=<File name>`
   does both in one call: the temporary link to one of the document's S3 files, for
-  whoever may read the document and the file. Instead of `file`, `key=<S3 key>` picks
+  anyone who can read the document. Instead of `file`, `key=<S3 key>` picks
   the file by its object.
 - `POST /api/method/frappe_s3_attachment.controller.make_public_until` with `file` and
   `until` (`YYYY-MM-DD HH:MM:SS` in the system time zone, or ISO 8601 with an offset)

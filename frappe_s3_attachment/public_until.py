@@ -24,10 +24,13 @@ ENABLE_JOB = "s3_make_expired_files_private"
 
 @frappe.whitelist(methods=["GET", "POST"])
 def get_temporary_url(file):
-    from frappe_s3_attachment.controller import S3Operations, check_key_access
+    from frappe_s3_attachment.controller import S3Operations
 
     file = get_s3_file(file)
-    check_key_access(file.s3_file_key)
+    # core's download rule: a reader of the attached document needs no role with File
+    # read, which frappe.has_permission would ask for
+    if not file.is_downloadable():
+        frappe.throw(_("Not permitted"), frappe.PermissionError)
 
     s3 = S3Operations()
     url = s3.get_signed_file_url(
