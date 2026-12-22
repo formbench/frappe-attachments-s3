@@ -1,0 +1,30 @@
+name: Deploy latest tag
+on:
+  push:
+    tags:
+      - v*
+
+# Queued, not parallel: two tags in a row must not push production out of order.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  tests:
+    uses: ./.github/workflows/ci.yml
+
+  # Frappe Cloud's prod bench tracks `production` and deploys when its tip carries `press-deploy`.
+  deploy-to-production:
+    needs: tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # The tag's commit, not main: main may already be ahead of the release.
+      # No --force: production only ever fast-forwards. refs/heads/ lets the first run create it.
+      - name: Fast-forward production to the tagged commit
+        run: git push origin "$GITHUB_SHA:refs/heads/production"

@@ -1,0 +1,8 @@
+{
+  "name": "frappe_s3_attachment",
+  "private": true,
+  "scripts": {
+    "release:minor": "bash scripts/release.sh minor",
+    "release:major": "bash scripts/release.sh major"
+  }
+}
