@@ -70,8 +70,7 @@ class TestProtectedAttachment(FrappeTestCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        enable_s3()
-        # creating a DocType commits; keep it before the test data
+        # creating a DocType commits; keep it before the settings and test data
         if not frappe.db.exists("DocType", PROTECTED_DOCTYPE):
             frappe.get_doc(
                 {
@@ -89,6 +88,15 @@ class TestProtectedAttachment(FrappeTestCase):
                     ],
                 }
             ).insert()
+        enable_s3()
+
+    @classmethod
+    def tearDownClass(cls):
+        # dropping the table commits, so roll the class's changes back first
+        frappe.db.rollback()
+        frappe.delete_doc("DocType", PROTECTED_DOCTYPE, force=True)
+        frappe.db.commit()
+        super().tearDownClass()
 
     def setUp(self):
         frappe.db.savepoint("s3_protected_test")
