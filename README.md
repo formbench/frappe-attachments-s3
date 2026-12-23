@@ -69,6 +69,14 @@ date. Copies of a file share its S3 object, so they share the date in effect: th
 latest of theirs, or none while one has none. A new copy takes it, and a new date
 only ever extends an earlier date on another public copy.
 
+#### Releasing
+
+The default branch is `main`. Release from a clean checkout with
+`pnpm release:minor` (features and fixes) or `pnpm release:major` (breaking changes).
+It bumps `__version__`, commits and tags `vX.Y.Z` on `main` and pushes. The tag's
+workflow runs the tests, then fast-forwards `production` to the tagged commit. Frappe Cloud's
+prod bench tracks `production`; erp-staging tracks `main`.
+
 #### License
 
 MIT
