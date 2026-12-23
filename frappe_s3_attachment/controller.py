@@ -302,8 +302,10 @@ def _upload_file_to_s3(file, s3=None):
 
     # validate lets only this upload change a File's key
     file.flags.s3_upload = True
-    file.save()
-    file.flags.s3_upload = False
+    try:
+        file.save()
+    finally:
+        file.flags.s3_upload = False
     os.remove(file_path)
 
     if not file.attached_to_doctype:
