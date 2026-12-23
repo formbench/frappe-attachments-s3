@@ -88,15 +88,8 @@ class TestProtectedAttachment(FrappeTestCase):
                     ],
                 }
             ).insert()
+            cls.addClassCleanup(delete_protected_doctype)
         enable_s3()
-
-    @classmethod
-    def tearDownClass(cls):
-        # dropping the table commits, so roll the class's changes back first
-        frappe.db.rollback()
-        frappe.delete_doc("DocType", PROTECTED_DOCTYPE, force=True)
-        frappe.db.commit()
-        super().tearDownClass()
 
     def setUp(self):
         frappe.db.savepoint("s3_protected_test")
@@ -115,6 +108,15 @@ class TestProtectedAttachment(FrappeTestCase):
         file.attached_to_name = insert_submitted_document()
         with self.assertRaisesRegex(frappe.ValidationError, "protected document"):
             file.save()
+
+
+def delete_protected_doctype():
+    # dropping the table commits, so roll the class's changes back first
+    frappe.db.rollback()
+    frappe.delete_doc(
+        "DocType", PROTECTED_DOCTYPE, force=True, delete_permanently=True
+    )
+    frappe.db.commit()
 
 
 def insert_submitted_document():
