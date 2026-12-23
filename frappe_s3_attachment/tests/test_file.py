@@ -7,6 +7,8 @@ from frappe_s3_attachment.controller import S3Operations
 from frappe_s3_attachment.tests.test_controller import enable_s3
 
 FILE_NAME = "stock_projected_qty_2026-12-09-19-47.json.gz"
+PROTECTED_DOCTYPE = "S3 Protected Test"
+PROTECTED_KEY = "ci/protected/delivery_note.txt"
 
 
 class TestSaveFileOnFilesystem(FrappeTestCase):
@@ -62,6 +64,69 @@ class TestSaveFileOnFilesystem(FrappeTestCase):
         file.save_file(content=frappe.generate_hash(), overwrite=True)
 
         self.assertEqual(file.file_url, file_url)
+
+
+class TestProtectedAttachment(FrappeTestCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        enable_s3()
+        # creating a DocType commits; keep it before the test data
+        if not frappe.db.exists("DocType", PROTECTED_DOCTYPE):
+            frappe.get_doc(
+                {
+                    "doctype": "DocType",
+                    "name": PROTECTED_DOCTYPE,
+                    "module": "Frappe S3 Attachment",
+                    "custom": 1,
+                    "is_submittable": 1,
+                    "protect_attached_files": 1,
+                    "fields": [
+                        {"fieldname": "title", "label": "Title", "fieldtype": "Data"}
+                    ],
+                    "permissions": [
+                        {"role": "System Manager", "read": 1, "write": 1, "submit": 1}
+                    ],
+                }
+            ).insert()
+
+    def setUp(self):
+        frappe.db.savepoint("s3_protected_test")
+
+    def tearDown(self):
+        frappe.db.rollback(save_point="s3_protected_test")
+
+    def test_a_file_of_a_submitted_document_is_uploaded(self):
+        file = insert_protected_file(insert_submitted_document())
+
+        self.assertEqual(file.s3_file_key, PROTECTED_KEY)
+
+    def test_the_file_of_a_submitted_document_stays_protected(self):
+        file = insert_protected_file(insert_submitted_document())
+
+        file.attached_to_name = insert_submitted_document()
+        with self.assertRaisesRegex(frappe.ValidationError, "protected document"):
+            file.save()
+
+
+def insert_submitted_document():
+    doc = frappe.get_doc({"doctype": PROTECTED_DOCTYPE}).insert()
+    doc.submit()
+    return doc.name
+
+
+def insert_protected_file(name):
+    with patch.object(S3Operations, "upload_file", return_value=PROTECTED_KEY):
+        return frappe.get_doc(
+            {
+                "doctype": "File",
+                "file_name": "delivery_note.txt",
+                "content": frappe.generate_hash(),
+                "attached_to_doctype": PROTECTED_DOCTYPE,
+                "attached_to_name": name,
+                "is_private": 1,
+            }
+        ).insert()
 
 
 def insert_file(content):
