@@ -68,6 +68,12 @@ class S3File(File):
         self.handle_is_private_changed()
         self.handle_public_until_changed()
 
+    def validate_attachment_change(self):
+        # core refuses a new file_url on a File of a submitted document with protected
+        # attachments; the upload only moves the File it has just inserted to S3
+        if not self.flags.s3_upload:
+            super().validate_attachment_change()
+
     def save_file_on_filesystem(self):
         if not self.is_new() or not is_uploaded_on_insert(self):
             return super().save_file_on_filesystem()
